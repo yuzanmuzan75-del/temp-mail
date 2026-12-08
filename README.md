@@ -1,8 +1,12 @@
-# Temp Mail — buatan sendiri (v1.1)
+# Temp Mail — buatan sendiri (v1.2)
 
 Aplikasi Temp Mail gratis, tanpa iklan, tanpa tracker, tanpa akun, tanpa
 premium lock. Dibangun dari API publik gratis **1secmail** (utama),
 **TempMail.plus**, dan **mail.tm** (cadangan) — tanpa API key.
+
+## Fitur v1.2
+
+- **Nama alamat bisa diedit (v1.2):** ketik nama sendiri di kolom "Nama alamat" (misal `budi123`), alamat jadinya `budi123@domain-yang-dipilih`. Hanya huruf/angka/titik/underscore/dash, otomatis huruf kecil. Kosong = nama acak seperti sebelumnya. Tombol "ACAK NAMA" untuk nama acak. Kalau nama sudah dipakai orang lain, app menampilkan "Nama sudah dipakai, coba nama lain" (mail.tm: error 422/409 dari server; 1secmail/TempMail.plus: inbox nama itu sudah berisi email).
 
 ## Fitur v1.1
 
@@ -41,7 +45,7 @@ Aplikasi ini ditulis baru dari nol.
 
 GitHub Actions (`.github/workflows/android.yml`), gratis:
 AGP 8.9.1, Gradle 8.11.1, Kotlin 2.0.21, JDK 17, compileSdk/targetSdk 36,
-minSdk 26. Package `com.muse.tempmail` v0.1.1.
+minSdk 26. Package `com.muse.tempmail` v0.1.2.
 
 ## Alternatif (belum dipakai)
 
