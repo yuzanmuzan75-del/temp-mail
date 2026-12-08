@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tema terang (siang). Malam hari memakai res/values-night/styles.xml -->
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page_bg</item>
+    </style>
+    <color name="page_bg">#F1F5F9</color>
+</resources>
