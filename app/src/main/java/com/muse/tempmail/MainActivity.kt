@@ -52,31 +52,52 @@ import java.util.TimeZone
 import kotlin.random.Random
 
 /**
- * Temp Mail v1.2 — buatan sendiri, 3 provider gratis tanpa API key.
- * v1.2: nama alamat bisa DIEDIT (bukan acak saja).
+ * Temp Mail v1.3 — buatan sendiri, 3 provider gratis tanpa API key.
+ * v1.3: INBOX KOSONG diperbaiki. Bukti 2026-12-08: user kirim email dari
+ * Gmail sendiri ke alamat temp mail, inbox TETAP kosong — jadi bukan situs
+ * pendaftar yang memblokir. Hasil uji langsung dari VM:
+ * - 1secmail (provider DEFAULT v1.1/v1.2) TIDAK MERESPONS: TLS tersambung
+ *   lalu server menutup dengan empty reply (curl exit 52, HTTP 000,
+ *   berulang; dengan UA Android juga sama). Laporan publik juga campur:
+ *   ada yang dapat 526 / "down". Jadi inbox 1secmail bisa kosong selamanya
+ *   meski email sudah sampai di server — app tidak bisa mengambilnya.
+ *   v1.3: 1secmail DITURUNKAN dari default; pengguna lama 1secmail
+ *   dipindah otomatis ke TempMail.plus saat pertama buka v1.3.
+ * - TempMail.plus TERBUKTI HIDUP: GET /api/mails + read mengembalikan
+ *   email asli yang masuk hari itu juga (2026-12-08). Jadi provider
+ *   UTAMA di v1.3.
+ * - mail.tm TERBUKTI HIDUP: POST /accounts 201 + POST /token + GET
+ *   /messages 200 (mengembalikan `[]`, array mentah — sudah diparse).
+ *   BUG v1.3 yang juga diperbaiki: token mail.tm TIDAK PERNAH di-refresh
+ *   — kalau token kedaluwarsa, GET /messages 401 dan inbox kosong
+ *   selamanya. v1.3: saat 401, login ulang lalu coba sekali lagi.
+ * - v1.3 juga memperbaiki kegagalan DIAM-DIAM: auto-refresh (silent)
+ *   dulu menelan semua error, user hanya melihat "Inbox kosong" tanpa
+ *   tahu servernya tidak merespons. Sekarang ada status "Terakhir dicek"
+ *   + tombol TES INBOX yang menampilkan HTTP code / pesan error.
  *
- * PROVIDER (dipilih di layar, 1secmail = utama):
- * - 1secmail (https://www.1secmail.com/api/v1/) — UTAMA, domain PALING BANYAK.
- *   API publik: getDomainList (JSONArray string), getMessages, readMessage.
- *   Pool domain aktif ±15-25 (dokumentasi + client open-source tmpmail/
- *   onesecmail). Daftar cadangan hardcode dipakai kalau getDomainList gagal
- *   / kosong — daftar itu dari sumber terdokumentasi, bukan karangan.
- *   Alamat 1secmail TIDAK butuh daftar ke server: login@domain langsung bisa
- *   dipakai, inbox dibaca lewat getMessages. Tidak ada sandi server — sandi
- *   acak yang ditampilkan di app HANYA untuk dipakai saat daftar di situs
- *   lain, dan itu dijelaskan di layar.
- * - TempMail.plus (https://tempmail.plus/api/) — kedua. API publik tanpa key,
- *   TERVERIFIKASI HIDUP via curl 2026-12-08: GET /api/mails?email=... dan
- *   GET /api/mails/{id}?email=... keduanya HTTP 200 + JSON. Tidak ada
- *   endpoint daftar domain, jadi daftar domainnya hardcode dari sumber
- *   publik (mailto.plus, fexpost.com, fexbox.org, mailbox.in.ua, rover.info,
- *   chitthi.in, fextemp.com, any.pink, merepost.com) — domain-domain itu
- *   tidak diverifikasi satu per satu MX-nya dari VM ini.
+ * PROVIDER (dipilih di layar, TempMail.plus = utama sejak v1.3):
+ * - TempMail.plus (https://tempmail.plus/api/) — UTAMA sejak v1.3.
+ *   API publik tanpa key, TERVERIFIKASI HIDUP via curl 2026-12-08:
+ *   GET /api/mails?email=... dan GET /api/mails/{id}?email=... keduanya
+ *   HTTP 200 + JSON, dan mengembalikan email asli yang masuk hari itu.
+ *   Tidak ada endpoint daftar domain, jadi daftar domainnya hardcode
+ *   dari sumber publik (mailto.plus, fexpost.com, fexbox.org,
+ *   mailbox.in.ua, rover.info, chitthi.in, fextemp.com, any.pink,
+ *   merepost.com) — domain-domain itu tidak diverifikasi satu per satu
+ *   MX-nya dari VM ini.
+ * - 1secmail (https://www.1secmail.com/api/v1/) — DULU utama, sejak v1.3
+ *   jadi pilihan kedua karena TIDAK MERESPONS dari VM ini (empty reply,
+ *   HTTP 000, berulang) dan laporan publik campur (526 / down). Pool
+ *   domain ±15-25; daftar cadangan hardcode dipakai kalau getDomainList
+ *   gagal / kosong. Kalau di HP user 1secmail juga tidak merespons,
+ *   inbox akan kosong — pindah ke TempMail.plus.
  * - mail.tm (https://api.mail.tm) — CADANGAN, 1 domain aktif saat dicek
  *   (euploading.com, 2026-12-08). BUG v1 DIPERBAIKI: GET /domains kadang
  *   mengembalikan JSONArray mentah, bukan object hydra — v1.1 mem-parse
  *   KEDUA bentuk itu. mail.tm butuh POST /accounts + POST /token, sandi
- *   acaknya adalah sandi akun mail.tm-nya.
+ *   acaknya adalah sandi akun mail.tm-nya. v1.3: token di-refresh otomatis
+ *   saat GET /messages 401.
  *
  * JUJUR SOAL DOMAIN (jangan diklaim lain di app):
  * - @gmail.com TIDAK MUNGKIN jadi domain temp mail — hanya Google yang bisa
@@ -138,12 +159,12 @@ class MainActivity : Activity() {
             "merepost.com"
         )
         private val PROVIDER_LABELS = listOf(
-            "1secmail — banyak domain (utama)",
-            "TempMail.plus — any.pink dll",
+            "TempMail.plus — terbukti hidup (utama)",
+            "1secmail — banyak domain (sering tidak merespons)",
             "mail.tm — cadangan"
         )
         private val PROVIDER_VALUES = listOf(
-            PROVIDER_ONESEC, PROVIDER_PLUS, PROVIDER_MAILTM
+            PROVIDER_PLUS, PROVIDER_ONESEC, PROVIDER_MAILTM
         )
     }
 
@@ -165,7 +186,12 @@ class MainActivity : Activity() {
     private var lastNewMessage: JSONObject? = null
     private var lastNewPos: Int = -1
 
-    private var provider: String = PROVIDER_ONESEC
+    private var lastCheckView: TextView? = null
+    private var lastCheckText: String = "Terakhir dicek: belum pernah"
+    private var lastCheckCode: Int = -1
+    private var lastCheckError: String = ""
+
+    private var provider: String = PROVIDER_PLUS
     private var domains: List<String> = emptyList()
     private var accounts: MutableList<JSONObject> = mutableListOf()
     private var currentIndex: Int = -1
@@ -193,8 +219,23 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        provider = prefs.getString(KEY_PROVIDER, PROVIDER_ONESEC) ?: PROVIDER_ONESEC
-        if (provider !in PROVIDER_VALUES) provider = PROVIDER_ONESEC
+        provider = prefs.getString(KEY_PROVIDER, PROVIDER_PLUS) ?: PROVIDER_PLUS
+        if (provider !in PROVIDER_VALUES) provider = PROVIDER_PLUS
+        // v1.3 migrasi: 1secmail terbukti tidak merespons (empty reply dari
+        // VM, laporan publik campur) sehingga inbox-nya bisa kosong
+        // selamanya. Pengguna lama yang masih di 1secmail dipindah sekali
+        // saja ke TempMail.plus (yang terbukti hidup). Alamat lama tetap
+        // tersimpan dan bisa dibuka lagi dengan memilih 1secmail manual.
+        if (provider == PROVIDER_ONESEC &&
+            !prefs.getBoolean("migrated_v13", false)
+        ) {
+            provider = PROVIDER_PLUS
+            prefs.edit()
+                .putString(KEY_PROVIDER, provider)
+                .putBoolean("migrated_v13", true)
+                .apply()
+            lastCheckText = "Provider diganti ke TempMail.plus — 1secmail tidak merespons, itu sebab inbox kosong."
+        }
         loadAccounts()
         loadReadIds()
 
@@ -357,6 +398,10 @@ class MainActivity : Activity() {
         root.addView(button("SALIN SANDI") { copyPassword() })
         root.addView(button("LIHAT SANDI") { showPasswordDialog() })
         root.addView(button("⟳  REFRESH INBOX") { refreshInbox(silent = false) })
+        // v1.3 — TES INBOX: cek ulang paksa + tampilkan hasil mentahnya
+        // (HTTP code / jumlah email / pesan error) supaya user bisa lihat
+        // app-nya benar-benar mengecek server atau tidak.
+        root.addView(button("🔍  TES INBOX") { testInbox() })
         root.addView(button("HAPUS ALAMAT INI") { deleteCurrentAccount() })
 
         // Kartu daftar alamat
@@ -406,6 +451,14 @@ class MainActivity : Activity() {
             setOnClickListener { openNewMessage() }
         }
         inboxCard.addView(bannerView)
+        // v1.3 — status cek terakhir: jam + jumlah email / error + HTTP code.
+        lastCheckView = TextView(this).apply {
+            text = lastCheckText
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 8, 0, 4)
+        }
+        inboxCard.addView(lastCheckView)
         inboxHeaderView = TextView(this).apply {
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
@@ -423,9 +476,13 @@ class MainActivity : Activity() {
         root.addView(inboxCard)
 
         root.addView(TextView(this).apply {
-            text = "Sumber: API publik gratis 1secmail, TempMail.plus, dan mail.tm " +
-                "(tanpa API key). Email temp mail biasanya terhapus otomatis " +
-                "setelah beberapa hari. Nama alamat bisa diketik sendiri di kolom " +
+            text = "Sumber: API publik gratis TempMail.plus, 1secmail, dan mail.tm " +
+                "(tanpa API key). v1.3: provider utama TempMail.plus karena " +
+                "terbukti hidup; 1secmail sering tidak merespons sehingga " +
+                "inbox bisa kosong — kalau inbox kosong, tekan TES INBOX " +
+                "untuk melihat HTTP code-nya, lalu pindah provider. Email " +
+                "temp mail biasanya terhapus otomatis setelah beberapa hari. " +
+                "Nama alamat bisa diketik sendiri di kolom " +
                 "\"Nama alamat\" (huruf/angka/titik/underscore/dash saja) atau " +
                 "tombol ACAK NAMA. Catatan jujur: @gmail.com TIDAK BISA " +
                 "jadi domain temp mail — hanya Google yang bisa membuat " +
@@ -443,8 +500,8 @@ class MainActivity : Activity() {
 
     private fun updateProviderInfo() {
         providerInfoView.text = when (provider) {
-            PROVIDER_ONESEC -> "1secmail: domain paling banyak (±15-25, mis. 1secmail.com, wwjmp.com, xojxe.com). Alamat langsung bisa dipakai, tanpa daftar ke server."
-            PROVIDER_PLUS -> "TempMail.plus: 9 domain (mailto.plus, any.pink, fexpost.com, ...). Alamat langsung bisa dipakai, tanpa daftar ke server."
+            PROVIDER_PLUS -> "TempMail.plus (utama): terbukti hidup — email asli masuk hari itu juga. 9 domain (mailto.plus, any.pink, fexpost.com, ...). Alamat langsung bisa dipakai, tanpa daftar ke server."
+            PROVIDER_ONESEC -> "1secmail: domain paling banyak (±15-25), TAPI sering tidak merespons (server menutup koneksi) sehingga inbox bisa kosong. Kalau inbox kosong, pindah ke TempMail.plus."
             else -> "mail.tm (cadangan): butuh daftar akun ke server. Saat dicek hanya 1 domain aktif (euploading.com)."
         }
     }
@@ -1043,7 +1100,41 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refreshInbox(silent: Boolean) {
+    /** v1.3 — cek inbox secara paksa dan laporkan hasilnya dengan jujur:
+     *  provider, alamat, HTTP code, jumlah email, atau pesan error.
+     *  Dipakai tombol TES INBOX supaya user bisa lihat app-nya benar-benar
+     *  mengecek server atau tidak. */
+    private fun testInbox() {
+        val acc = accounts.getOrNull(currentIndex) ?: run {
+            toast("Belum ada alamat — buat dulu.")
+            return
+        }
+        setStatus("TES INBOX: mengecek ${acc.optString("provider")} untuk ${acc.optString("address")} …")
+        refreshInbox(silent = false, isTest = true)
+    }
+
+    /** v1.3 — catat hasil cek terakhir (jam + jumlah / error + HTTP code)
+     *  dan tampilkan di atas inbox. Dipanggil dari thread UI. */
+    private fun updateLastCheck(count: Int?, httpCode: Int, error: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale("id")).format(Date())
+        lastCheckText = if (error.isNotEmpty()) {
+            "Terakhir dicek: $time • GAGAL ($error)" +
+                if (httpCode >= 0) " • HTTP $httpCode" else ""
+        } else {
+            "Terakhir dicek: $time • ${count ?: 0} email" +
+                if (httpCode >= 0) " • HTTP $httpCode" else ""
+        }
+        lastCheckView?.text = lastCheckText
+        lastCheckCode = httpCode
+        lastCheckError = error
+    }
+
+    /** v1.3 — versi updateLastCheck yang aman dipanggil dari thread latar. */
+    private fun updateLastCheckUi(httpCode: Int, error: String) {
+        runOnUiThread { updateLastCheck(null, httpCode, error) }
+    }
+
+    private fun refreshInbox(silent: Boolean, isTest: Boolean = false) {
         val acc = accounts.getOrNull(currentIndex) ?: run {
             if (!silent) toast("Belum ada alamat — buat dulu.")
             return
@@ -1055,14 +1146,32 @@ class MainActivity : Activity() {
         val address = acc.optString("address")
         runBg {
             val list = mutableListOf<JSONObject>()
+            // v1.3 — catat HTTP code + error supaya kegagalan tidak lagi
+            // diam-diam (dulu auto-refresh silent menelan semua error dan
+            // user hanya melihat "Inbox kosong" selamanya).
+            var httpCode = -1
+            var fetchError = ""
             try {
                 when (prov) {
                     PROVIDER_ONESEC -> {
                         val (code, text) = httpFull(
                             ONESEC_BASE + "?action=getMessages&login=$login&domain=$domain", "GET"
                         )
+                        httpCode = code
                         if (code != 200) {
-                            if (!silent) setStatus("Gagal muat inbox. Periksa internet lalu tekan Refresh.")
+                            fetchError = "server 1secmail tidak merespons"
+                            if (!silent) setStatus("Gagal muat inbox ($fetchError, HTTP $code). Coba pindah provider ke TempMail.plus.")
+                            updateLastCheckUi(httpCode, fetchError)
+                            return@runBg
+                        }
+                        // v1.3 guard: 1secmail kadang menutup koneksi dan
+                        // mengembalikan balasan kosong / bukan JSON — itu
+                        // dulu membuat JSONArray(...) melempar dan inbox
+                        // kosong tanpa penjelasan.
+                        if (!text.trim().startsWith("[")) {
+                            fetchError = "server 1secmail tidak merespons (balasan bukan JSON)"
+                            if (!silent) setStatus("Gagal muat inbox ($fetchError). Coba pindah provider ke TempMail.plus.")
+                            updateLastCheckUi(httpCode, fetchError)
                             return@runBg
                         }
                         val arr = JSONArray(text.trim())
@@ -1081,8 +1190,11 @@ class MainActivity : Activity() {
                     PROVIDER_PLUS -> {
                         val enc = URLEncoder.encode(address, "UTF-8")
                         val (code, text) = httpFull(PLUS_BASE + "mails?email=$enc", "GET")
+                        httpCode = code
                         if (code != 200) {
-                            if (!silent) setStatus("Gagal muat inbox. Periksa internet lalu tekan Refresh.")
+                            fetchError = "server TempMail.plus tidak merespons"
+                            if (!silent) setStatus("Gagal muat inbox ($fetchError, HTTP $code). Periksa internet lalu tekan Refresh.")
+                            updateLastCheckUi(httpCode, fetchError)
                             return@runBg
                         }
                         val mailList = JSONObject(text.trim()).optJSONArray("mail_list") ?: JSONArray()
@@ -1099,11 +1211,41 @@ class MainActivity : Activity() {
                         }
                     }
                     else -> { // mail.tm
-                        val (code, text) = httpMailtm(
+                        var (code, text) = httpMailtm(
                             "GET", "/messages", token = acc.optString("token")
                         )
+                        httpCode = code
+                        if (code == 401) {
+                            // v1.3 — token mail.tm kedaluwarsa: login ulang
+                            // dengan alamat + sandi tersimpan, lalu coba
+                            // sekali lagi. Dulu: 401 langsung gagal dan
+                            // inbox kosong selamanya sampai alamat dibuat
+                            // ulang.
+                            val (code2, text2) = httpMailtm(
+                                "POST", "/token",
+                                body = JSONObject().apply {
+                                    put("address", address)
+                                    put("password", acc.optString("password"))
+                                }
+                            )
+                            if (code2 == 200) {
+                                val newToken = JSONObject(text2).optString("token")
+                                if (newToken.isNotEmpty()) {
+                                    acc.put("token", newToken)
+                                    saveAccounts()
+                                    val retry = httpMailtm(
+                                        "GET", "/messages", token = newToken
+                                    )
+                                    code = retry.first
+                                    text = retry.second
+                                    httpCode = code
+                                }
+                            }
+                        }
                         if (code != 200) {
-                            if (!silent) setStatus("Gagal muat inbox. Periksa internet lalu tekan Refresh.")
+                            fetchError = "server mail.tm tidak merespons"
+                            if (!silent) setStatus("Gagal muat inbox ($fetchError, HTTP $code). Periksa internet lalu tekan Refresh.")
+                            updateLastCheckUi(httpCode, fetchError)
                             return@runBg
                         }
                         val members = parseMailtmMessages(text)
@@ -1120,7 +1262,9 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (_: Exception) {
-                if (!silent) setStatus("Gagal muat inbox. Periksa internet lalu tekan Refresh.")
+                fetchError = "tidak bisa terhubung ke server"
+                if (!silent) setStatus("Gagal muat inbox ($fetchError). Periksa internet lalu tekan Refresh.")
+                updateLastCheckUi(httpCode, fetchError)
                 return@runBg
             }
             // Deteksi email baru: id yang belum pernah terlihat sebelumnya.
@@ -1129,6 +1273,11 @@ class MainActivity : Activity() {
             val isFirstLoad = knownIds.isEmpty()
             messages = list
             runOnUiThread {
+                // v1.3 — catat hasil cek terakhir (jam + jumlah email).
+                updateLastCheck(list.size, httpCode, "")
+                if (isTest) {
+                    toast("TES INBOX: server merespons (HTTP $httpCode), ${list.size} email di $address.")
+                }
                 val unread = messages.count { !it.optBoolean("seen", false) }
                 inboxHeaderView.text = if (messages.isEmpty()) {
                     "Inbox kosong"
