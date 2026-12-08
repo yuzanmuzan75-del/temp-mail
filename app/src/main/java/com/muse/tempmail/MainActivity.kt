@@ -52,7 +52,17 @@ import java.util.TimeZone
 import kotlin.random.Random
 
 /**
- * Temp Mail v1.3 — buatan sendiri, 3 provider gratis tanpa API key.
+ * Temp Mail v1.4 — buatan sendiri, 3 provider gratis tanpa API key.
+ * v1.4: CEPAT + RESPONSIF + OTP. Provider UTAMA tetap TempMail.plus
+ * (terbukti hidup di v1.3). JANGAN tambah TempMail.tw — API-nya minta
+ * key berbayar (dicek langsung di riset v1.4, lihat progress-v14.md).
+ * - Auto-refresh inbox 10 -> 5 detik; network di thread latar, tidak
+ *   pernah blok UI; refresh yang sedang jalan tidak ditumpuk.
+ * - OTP diekstrak otomatis saat buka email (regex angka 4-8 digit,
+ *   diutamakan yang dekat kata code/kode/OTP/verification) dan
+ *   ditampilkan BESAR + tombol SALIN KODE; di daftar inbox, kode dari
+ *   subjek juga ditampilkan kalau ada.
+ * - Timeout HTTP 20 -> 10 detik supaya gagal cepat, bukan beku.
  * v1.3: INBOX KOSONG diperbaiki. Bukti 2026-12-08: user kirim email dari
  * Gmail sendiri ke alamat temp mail, inbox TETAP kosong — jadi bukan situs
  * pendaftar yang memblokir. Hasil uji langsung dari VM:
@@ -129,7 +139,7 @@ class MainActivity : Activity() {
         private const val KEY_CURRENT = "current_index"
         private const val KEY_PROVIDER = "provider"
         private const val KEY_READ_IDS = "read_ids_json"
-        private const val REFRESH_MS = 10_000L // inbox dicek tiap 10 detik
+        private const val REFRESH_MS = 5_000L // v1.4: inbox dicek tiap 5 detik
         private const val NOTIF_CHANNEL = "tempmail_baru"
         private const val NOTIF_ID = 1001
         private const val REQ_NOTIF = 2001
@@ -190,6 +200,7 @@ class MainActivity : Activity() {
     private var lastCheckText: String = "Terakhir dicek: belum pernah"
     private var lastCheckCode: Int = -1
     private var lastCheckError: String = ""
+    private var lastRefreshStartMs: Long = 0L // v1.4: cegah refresh menumpuk
 
     private var provider: String = PROVIDER_PLUS
     private var domains: List<String> = emptyList()
@@ -433,7 +444,7 @@ class MainActivity : Activity() {
             setTextColor(accent)
         })
         inboxCard.addView(TextView(this).apply {
-            text = "Otomatis refresh tiap 10 detik — ketuk email untuk membukanya."
+            text = "Otomatis refresh tiap 5 detik — ketuk email untuk membukanya."
             textSize = 12f
             setPadding(0, 4, 0, 8)
         })
@@ -477,7 +488,8 @@ class MainActivity : Activity() {
 
         root.addView(TextView(this).apply {
             text = "Sumber: API publik gratis TempMail.plus, 1secmail, dan mail.tm " +
-                "(tanpa API key). v1.3: provider utama TempMail.plus karena " +
+                "(tanpa API key). v1.4: provider utama tetap TempMail.plus, " +
+                "refresh 5 detik, OTP diekstrak otomatis saat buka email. v1.3: " +
                 "terbukti hidup; 1secmail sering tidak merespons sehingga " +
                 "inbox bisa kosong — kalau inbox kosong, tekan TES INBOX " +
                 "untuk melihat HTTP code-nya, lalu pindah provider. Email " +
@@ -709,8 +721,8 @@ class MainActivity : Activity() {
     ): Pair<Int, String> {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 20_000
-            readTimeout = 20_000
+            connectTimeout = 10_000
+            readTimeout = 10_000
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Content-Type", "application/json")
             if (token != null) setRequestProperty("Authorization", "Bearer $token")
@@ -1087,6 +1099,52 @@ class MainActivity : Activity() {
             .show()
     }
 
+
+    // ---------- OTP (v1.4) ----------
+
+    /** Bersihkan HTML jadi teks polos sebelum cari kode OTP. */
+    private fun stripHtml(text: String): String {
+        return text
+            .replace(Regex("<[^>]+>"), " ")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace(Regex("\\s+"), " ")
+    }
+
+    /** Ekstrak kode OTP dari teks email.
+     *  Prioritas: (1) angka 4-8 digit di dekat kata code/kode/OTP/
+     *  verification/verifikasi/pin; (2) angka 6 digit berdiri sendiri;
+     *  (3) angka 5 / 7-8 digit berdiri sendiri. Angka 4 digit hanya
+     *  diterima kalau dekat kata kunci — supaya tahun (2026) atau
+     *  potongan nomor lain tidak salah dianggap OTP. Mengembalikan
+     *  null kalau tidak ada kandidat yang meyakinkan. */
+    private fun extractOtp(raw: String): String? {
+        val text = stripHtml(raw)
+        // (1) dekat kata kunci — jarak maks ~30 karakter non-digit.
+        val nearKeyword = Regex(
+            "(?i)(?:otp|kode|code|verification|verifikasi|pin)[^0-9]{0,30}(\\d{4,8})"
+        ).find(text)?.groupValues?.getOrNull(1)
+        if (nearKeyword != null) return nearKeyword
+        // (2) 6 digit berdiri sendiri (paling umum untuk OTP) — tapi
+        // lewati angka yang jelas-jelas harga/total (misal "total 150000").
+        Regex("(?<!\\d)(\\d{6})(?!\\d)").findAll(text).forEach { m ->
+            val before = text.substring(0, m.range.first).takeLast(20).lowercase()
+            if (!before.contains("total") && !before.contains("harga") &&
+                !before.contains("price") && !before.contains("amount") &&
+                !before.contains("rp") && !before.contains("$")
+            ) return m.groupValues[1]
+        }
+        // (3) 5 atau 7-8 digit berdiri sendiri (aturan harga yang sama).
+        Regex("(?<!\\d)(\\d{5}|\\d{7,8})(?!\\d)").findAll(text).forEach { m ->
+            val before = text.substring(0, m.range.first).takeLast(20).lowercase()
+            if (!before.contains("total") && !before.contains("harga") &&
+                !before.contains("price") && !before.contains("amount") &&
+                !before.contains("rp") && !before.contains("$")
+            ) return m.groupValues[1]
+        }
+        return null
+    }
+
     // ---------- inbox ----------
 
     /** Normalisasi satu email ke bentuk umum: id, from, subject, date, seen. */
@@ -1139,6 +1197,13 @@ class MainActivity : Activity() {
             if (!silent) toast("Belum ada alamat — buat dulu.")
             return
         }
+        // v1.4: jangan tumpuk refresh — auto-refresh 5 detik bisa
+        // bertabrakan dengan refresh manual / TES INBOX kalau server lambat.
+        // Pakai timestamp (bukan boolean) supaya tidak pernah macet kalau
+        // sebuah refresh gagal di tengah jalan.
+        val nowMs = System.currentTimeMillis()
+        if (!isTest && nowMs - lastRefreshStartMs < REFRESH_MS) return
+        lastRefreshStartMs = nowMs
         if (!silent) setStatus("Memuat inbox…")
         val prov = acc.optString("provider", PROVIDER_MAILTM)
         val login = acc.optString("login")
@@ -1288,7 +1353,10 @@ class MainActivity : Activity() {
                     this, android.R.layout.simple_list_item_1,
                     messages.map { m ->
                         val badge = if (m.optBoolean("seen", false)) "✓ " else "🆕 BARU  "
-                        "$badge${m.optString("subject", "(tanpa subjek)")}\n${m.optString("from", "?")} • ${formatDate(m.optString("date"))}"
+                        // v1.4: kode OTP dari subjek langsung terlihat di daftar.
+                        val otpInSubject = extractOtp(m.optString("subject", ""))
+                        val otpLine = if (otpInSubject != null) "\n🔑 Kode OTP: $otpInSubject" else ""
+                        "$badge${m.optString("subject", "(tanpa subjek)")}\n${m.optString("from", "?")} • ${formatDate(m.optString("date"))}$otpLine"
                     }
                 )
                 messagesView.adapter = messageAdapter
@@ -1301,12 +1369,15 @@ class MainActivity : Activity() {
                     val newest = newOnes.first()
                     val from = newest.optString("from", "?")
                     val subject = newest.optString("subject", "(tanpa subjek)")
+                    // v1.4: kalau subjek mengandung kode, tampilkan di banner.
+                    val otpInSubject = extractOtp(subject)
+                    val otpLine = if (otpInSubject != null) "\n🔑 Kode OTP: $otpInSubject" else ""
                     lastNewMessage = newest
                     lastNewPos = messages.indexOfFirst { it.optString("id") == newest.optString("id") }
-                    bannerView.text = "📬 Email baru!\n$from\n$subject\n(Ketuk untuk buka)"
+                    bannerView.text = "📬 Email baru!\n$from\n$subject$otpLine\n(Ketuk untuk buka)"
                     bannerView.visibility = View.VISIBLE
-                    showSystemNotification(from, subject, "")
-                    toast("Email baru: $subject")
+                    showSystemNotification(from, subject, if (otpInSubject != null) "Kode OTP: $otpInSubject" else "")
+                    toast("Email baru: $subject" + if (otpInSubject != null) " — kode $otpInSubject" else "")
                 }
                 // Catat semua id yang sudah terlihat.
                 knownIds.addAll(list.map { it.optString("id") })
@@ -1401,17 +1472,48 @@ class MainActivity : Activity() {
                 readIds.add(id)
                 saveReadIds()
                 if (lastNewMessage?.optString("id") == id) bannerView.visibility = View.GONE
-                val view = TextView(this).apply {
-                    text = "Dari: $from\nSubjek: $subject\n\n$bodyText"
-                    textSize = 15f
+                // v1.4: ekstrak kode OTP dari isi email, tampilkan BESAR.
+                val otp = extractOtp(bodyText) ?: extractOtp(subject)
+                val body = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
                     setPadding(32, 24, 32, 24)
                 }
-                val scroll = ScrollView(this).apply { addView(view) }
-                AlertDialog.Builder(this)
+                if (otp != null) {
+                    body.addView(TextView(this).apply {
+                        text = "🔑 KODE OTP"
+                        textSize = 13f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(accent)
+                    })
+                    body.addView(TextView(this).apply {
+                        text = otp
+                        textSize = 34f
+                        typeface = Typeface.MONOSPACE
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(0, 4, 0, 4)
+                    })
+                    body.addView(TextView(this).apply {
+                        text = "Ketuk SALIN KODE di bawah untuk menyalin kode ini."
+                        textSize = 13f
+                        setPadding(0, 0, 0, 16)
+                    })
+                }
+                body.addView(TextView(this).apply {
+                    text = "Dari: $from\nSubjek: $subject\n\n$bodyText"
+                    textSize = 15f
+                })
+                val scroll = ScrollView(this).apply { addView(body) }
+                val dialogBuilder = AlertDialog.Builder(this)
                     .setTitle(subject)
                     .setView(scroll)
                     .setPositiveButton("Tutup", null)
-                    .show()
+                if (otp != null) {
+                    dialogBuilder.setNeutralButton("SALIN KODE") { _, _ ->
+                        copyToClipboard("kode OTP", otp)
+                        toast("Kode OTP disalin: $otp")
+                    }
+                }
+                dialogBuilder.show()
                 messageAdapter?.notifyDataSetChanged()
                 if (prov == PROVIDER_MAILTM) {
                     runBg {
