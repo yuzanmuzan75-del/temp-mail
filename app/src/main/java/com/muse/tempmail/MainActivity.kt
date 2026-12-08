@@ -52,7 +52,9 @@ import java.util.TimeZone
 import kotlin.random.Random
 
 /**
- * Temp Mail v1.4 — buatan sendiri, 3 provider gratis tanpa API key.
+ * Temp Mail v1.5 — buatan sendiri, 3 provider gratis tanpa API key.
+ * v1.5: DIAGNOSA inbox kosong + perbaikan bug migrasi v1.3 + daftar
+ * domain TempMail.plus diperbaiki (chitthi.in dihapus, fex.in masuk).
  * v1.4: CEPAT + RESPONSIF + OTP. Provider UTAMA tetap TempMail.plus
  * (terbukti hidup di v1.3). JANGAN tambah TempMail.tw — API-nya minta
  * key berbayar (dicek langsung di riset v1.4, lihat progress-v14.md).
@@ -161,11 +163,16 @@ class MainActivity : Activity() {
             "wuuvo.com", "vddaz.com"
         )
         // TempMail.plus tidak punya endpoint daftar domain — daftar dari
-        // sumber publik (mailmomy.com, 2026). Tidak diverifikasi MX satu
-        // per satu dari VM ini; API list+read terverifikasi hidup.
+        // situsnya sendiri (tempmail.plus, dicek 2026-12-08): any.pink,
+        // fex.in, fexbox.org, fexpost.com, fextemp.com, mailbox.in.ua,
+        // mailto.plus, merepost.com, rover.info, tempmail.plus.
+        // v1.5: "chitthi.in" DIHAPUS dari daftar — MX-nya mx.chitthi.in,
+        // BUKAN mx.fex.plus, jadi bukan domain TempMail.plus; alamat
+        // @chitthi.in yang dibuat di app tidak akan pernah menerima email.
+        // Diganti "fex.in" (ada di situs TempMail.plus).
         private val PLUS_DOMAINS = listOf(
             "mailto.plus", "fexpost.com", "fexbox.org", "mailbox.in.ua",
-            "rover.info", "chitthi.in", "fextemp.com", "any.pink",
+            "rover.info", "fex.in", "fextemp.com", "any.pink",
             "merepost.com"
         )
         private val PROVIDER_LABELS = listOf(
@@ -197,6 +204,7 @@ class MainActivity : Activity() {
     private var lastNewPos: Int = -1
 
     private var lastCheckView: TextView? = null
+    private var diagView: TextView? = null // v1.5: provider + domain + alamat yang sedang dicek
     private var lastCheckText: String = "Terakhir dicek: belum pernah"
     private var lastCheckCode: Int = -1
     private var lastCheckError: String = ""
@@ -235,8 +243,18 @@ class MainActivity : Activity() {
         // v1.3 migrasi: 1secmail terbukti tidak merespons (empty reply dari
         // VM, laporan publik campur) sehingga inbox-nya bisa kosong
         // selamanya. Pengguna lama yang masih di 1secmail dipindah sekali
-        // saja ke TempMail.plus (yang terbukti hidup). Alamat lama tetap
-        // tersimpan dan bisa dibuka lagi dengan memilih 1secmail manual.
+        // saja ke TempMail.plus (yang terbukti hidup).
+        // v1.5 — PERBAIKAN BUG MIGRASI (terbukti di kode): migrasi v1.3
+        // hanya mengganti provider GLOBAL (spinner), tapi refreshInbox
+        // memakai acc.optString("provider") dari ALAMAT tersimpan — jadi
+        // alamat lama @1secmail.com tetap dicek ke server 1secmail yang
+        // mati, inbox kosong selamanya, padahal spinner sudah bilang
+        // TempMail.plus. Alamat lama tidak bisa diubah providernya
+        // (domainnya memang milik 1secmail), jadi: (a) alamat lama
+        // ditandai "⚠ 1secmail" di daftar alamat (lihat
+        // updateAccountsView), (b) kalau inbox alamat 1secmail kosong,
+        // statusnya menyarankan buat alamat baru di TempMail.plus
+        // (lihat refreshInbox), (c) pesan di bawah ini menjelaskannya.
         if (provider == PROVIDER_ONESEC &&
             !prefs.getBoolean("migrated_v13", false)
         ) {
@@ -245,7 +263,7 @@ class MainActivity : Activity() {
                 .putString(KEY_PROVIDER, provider)
                 .putBoolean("migrated_v13", true)
                 .apply()
-            lastCheckText = "Provider diganti ke TempMail.plus — 1secmail tidak merespons, itu sebab inbox kosong."
+            lastCheckText = "Provider diganti ke TempMail.plus — 1secmail tidak merespons, itu sebab inbox kosong. Catatan: alamat LAMA @1secmail.com tetap dicek ke 1secmail — buat alamat BARU di TempMail.plus."
         }
         loadAccounts()
         loadReadIds()
@@ -463,6 +481,14 @@ class MainActivity : Activity() {
         }
         inboxCard.addView(bannerView)
         // v1.3 — status cek terakhir: jam + jumlah email / error + HTTP code.
+        // v1.5 — diagnosa: provider + alamat yang sedang dicek.
+        diagView = TextView(this).apply {
+            text = "Dicek: —"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 8, 0, 4)
+        }
+        inboxCard.addView(diagView)
         lastCheckView = TextView(this).apply {
             text = lastCheckText
             textSize = 13f
@@ -488,7 +514,10 @@ class MainActivity : Activity() {
 
         root.addView(TextView(this).apply {
             text = "Sumber: API publik gratis TempMail.plus, 1secmail, dan mail.tm " +
-                "(tanpa API key). v1.4: provider utama tetap TempMail.plus, " +
+                "(tanpa API key). v1.5: baris \"Dicek:\" di atas inbox " +
+                "menunjukkan provider + alamat yang sedang dicek; kalau " +
+                "server merespons tapi 0 email, ikuti petunjuk di baris itu. " +
+                "v1.4: provider utama tetap TempMail.plus, " +
                 "refresh 5 detik, OTP diekstrak otomatis saat buka email. v1.3: " +
                 "terbukti hidup; 1secmail sering tidak merespons sehingga " +
                 "inbox bisa kosong — kalau inbox kosong, tekan TES INBOX " +
@@ -508,6 +537,13 @@ class MainActivity : Activity() {
         updateAddressView()
         fetchDomains()
         requestNotifPermission()
+    }
+
+    /** v1.5 — nama pendek provider untuk baris diagnosa. */
+    private fun providerLabel(prov: String): String = when (prov) {
+        PROVIDER_PLUS -> "TempMail.plus"
+        PROVIDER_ONESEC -> "1secmail"
+        else -> "mail.tm"
     }
 
     private fun updateProviderInfo() {
@@ -649,7 +685,11 @@ class MainActivity : Activity() {
             "— belum ada —"
         } else {
             accounts.mapIndexed { i, a ->
-                (if (i == currentIndex) "▶ " else "    ") + a.optString("address")
+                // v1.5: tandai alamat 1secmail lama — servernya sering tidak
+                // merespons, jadi inbox-nya bisa kosong walau provider
+                // global sudah TempMail.plus.
+                val warn = if (a.optString("provider") == PROVIDER_ONESEC) " ⚠ 1secmail" else ""
+                (if (i == currentIndex) "▶ " else "    ") + a.optString("address") + warn
             }.joinToString("\n")
         }
     }
@@ -1040,7 +1080,11 @@ class MainActivity : Activity() {
                     val enc = URLEncoder.encode("$login@$domain", "UTF-8")
                     val (code, text) = httpFull(PLUS_BASE + "mails?email=$enc", "GET")
                     if (code != 200) return null
-                    val list = JSONObject(text.trim()).optJSONArray("mail_list") ?: JSONArray()
+                    // v1.5: result:false (misal mailbox diproteksi / minta
+                    // verifikasi) bukan berarti inbox kosong — tidak bisa dicek.
+                    val obj = JSONObject(text.trim())
+                    if (!obj.optBoolean("result", true)) return null
+                    val list = obj.optJSONArray("mail_list") ?: JSONArray()
                     list.length() > 0
                 }
                 else -> null
@@ -1209,6 +1253,11 @@ class MainActivity : Activity() {
         val login = acc.optString("login")
         val domain = acc.optString("domain")
         val address = acc.optString("address")
+        // v1.5 — diagnosa: tampilkan provider + alamat yang sedang dicek,
+        // supaya user bisa lihat app-nya mengecek alamat yang benar.
+        runOnUiThread {
+            diagView?.text = "Dicek: ${providerLabel(prov)} • $address"
+        }
         runBg {
             val list = mutableListOf<JSONObject>()
             // v1.3 — catat HTTP code + error supaya kegagalan tidak lagi
@@ -1260,9 +1309,28 @@ class MainActivity : Activity() {
                             fetchError = "server TempMail.plus tidak merespons"
                             if (!silent) setStatus("Gagal muat inbox ($fetchError, HTTP $code). Periksa internet lalu tekan Refresh.")
                             updateLastCheckUi(httpCode, fetchError)
+                            runOnUiThread {
+                                diagView?.text = "Dicek: TempMail.plus • $address • GAGAL ($fetchError, HTTP $code)"
+                            }
                             return@runBg
                         }
-                        val mailList = JSONObject(text.trim()).optJSONArray("mail_list") ?: JSONArray()
+                        // v1.5: TempMail.plus bisa mengembalikan HTTP 200
+                        // dengan result:false (misal mailbox diproteksi
+                        // PIN / diminta verifikasi robot, err 1021/1022)
+                        // — itu BUKAN inbox kosong, itu error. Dulu:
+                        // mail_list tidak ada → dianggap 0 email diam-diam.
+                        val plusObj = JSONObject(text.trim())
+                        if (!plusObj.optBoolean("result", true)) {
+                            val errCode = plusObj.optJSONObject("err")?.optInt("code", -1) ?: -1
+                            fetchError = "server meminta verifikasi (kode $errCode) — buka tempmail.plus di browser sekali, lalu coba lagi"
+                            if (!silent) setStatus("Gagal muat inbox ($fetchError).")
+                            updateLastCheckUi(httpCode, fetchError)
+                            runOnUiThread {
+                                diagView?.text = "Dicek: TempMail.plus • $address • GAGAL ($fetchError)"
+                            }
+                            return@runBg
+                        }
+                        val mailList = plusObj.optJSONArray("mail_list") ?: JSONArray()
                         for (i in 0 until mailList.length()) {
                             val m = mailList.getJSONObject(i)
                             val id = m.optString("mail_id")
@@ -1348,6 +1416,19 @@ class MainActivity : Activity() {
                     "Inbox kosong"
                 } else {
                     "${messages.size} email  •  $unread belum dibaca"
+                }
+                // v1.5 — diagnosa HTTP 200 + 0 email: server merespons,
+                // tapi memang tidak ada email untuk alamat ini. Bukan bug
+                // parsing — emailnya tidak pernah sampai ke server (cek
+                // folder Terkirim Gmail, pastikan alamat persis, coba
+                // domain lain seperti mailto.plus).
+                if (messages.isEmpty()) {
+                    diagView?.text = "Dicek: ${providerLabel(prov)} • $address • 0 email (HTTP $httpCode) — server merespons, tapi belum ada email untuk alamat ini. Kirim ulang dari Gmail, cek folder Terkirim di Gmail (ada pesan gagal terkirim?), pastikan alamatnya persis sama seperti di kartu atas. Kalau tetap kosong, coba buat alamat baru di domain mailto.plus."
+                    if (prov == PROVIDER_ONESEC) {
+                        setStatus("Inbox kosong — alamat ini masih di 1secmail (servernya sering tidak merespons). Buat alamat BARU di TempMail.plus.")
+                    }
+                } else {
+                    diagView?.text = "Dicek: ${providerLabel(prov)} • $address • ${messages.size} email (HTTP $httpCode)"
                 }
                 messageAdapter = ArrayAdapter(
                     this, android.R.layout.simple_list_item_1,
