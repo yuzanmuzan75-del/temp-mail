@@ -1,4 +1,4 @@
-// Temp Mail v1.4 — app module. (v1.4: cepat + responsif + OTP — provider
+// Temp Mail v1.5 — app module. (v1.4: cepat + responsif + OTP — provider
 // utama TETAP TempMail.plus yang terbukti hidup; auto-refresh 5 detik;
 // OTP diekstrak otomatis saat buka email + tombol SALIN KODE.
 // TempMail.tw TIDAK dipakai — API-nya minta key berbayar.)
@@ -18,8 +18,8 @@ android {
         applicationId = "com.muse.tempmail"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.1.5"
     }
 
     buildTypes {
