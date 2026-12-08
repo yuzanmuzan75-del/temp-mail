@@ -1,8 +1,27 @@
-# Temp Mail — buatan sendiri (v1.4)
+# Temp Mail — buatan sendiri (v1.5)
 
 Aplikasi Temp Mail gratis, tanpa iklan, tanpa tracker, tanpa akun, tanpa
 premium lock. Dibangun dari API publik gratis **TempMail.plus** (utama),
 **1secmail**, dan **mail.tm** (cadangan) — tanpa API key.
+
+## Fitur v1.5 — diagnosa inbox kosong
+
+- **Baris "Dicek:" di atas inbox** menunjukkan provider + alamat yang
+  sedang dicek (misal `Dicek: TempMail.plus • mawar123@fextemp.com`) dan
+  hasil cek terakhir. Kalau server merespons tapi 0 email, baris itu
+  menampilkan petunjuk: kirim ulang dari Gmail, cek folder Terkirim di
+  Gmail, pastikan alamat persis, coba domain mailto.plus.
+- **Perbaikan bug migrasi v1.3 (terbukti di kode):** migrasi hanya mengganti
+  provider global, tapi alamat lama @1secmail.com tetap dicek ke server
+  1secmail yang mati. Sekarang alamat 1secmail lama ditandai
+  "⚠ 1secmail" di daftar alamat, dan inbox kosong untuk alamat itu
+  menyarankan buat alamat baru di TempMail.plus.
+- **Domain TempMail.plus diperbaiki:** `chitthi.in` dihapus (MX-nya
+  mx.chitthi.in, bukan TempMail.plus — alamat @chitthi.in tidak akan
+  pernah menerima email), diganti `fex.in` (ada di situs tempmail.plus).
+- **Respons result:false TempMail.plus** (mailbox diproteksi PIN / diminta
+  verifikasi robot, err 1021/1022) sekarang ditampilkan sebagai error,
+  bukan diam-diam 0 email.
 
 ## Fitur v1.4 — cepat, responsif, OTP
 
