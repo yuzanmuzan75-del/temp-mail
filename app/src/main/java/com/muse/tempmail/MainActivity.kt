@@ -25,6 +25,7 @@ import android.text.Html
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
@@ -40,6 +41,7 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -47,55 +49,117 @@ import java.util.TimeZone
 import kotlin.random.Random
 
 /**
- * Temp Mail v1 — buatan sendiri dari API publik gratis mail.tm.
+ * Temp Mail v1.1 — buatan sendiri, 3 provider gratis tanpa API key.
  *
- * Tampilan modern: kartu membulat, aksen teal, tombol besar, ikut mode
- * gelap/terang sistem (Theme.Material.DayNight).
+ * PROVIDER (dipilih di layar, 1secmail = utama):
+ * - 1secmail (https://www.1secmail.com/api/v1/) — UTAMA, domain PALING BANYAK.
+ *   API publik: getDomainList (JSONArray string), getMessages, readMessage.
+ *   Pool domain aktif ±15-25 (dokumentasi + client open-source tmpmail/
+ *   onesecmail). Daftar cadangan hardcode dipakai kalau getDomainList gagal
+ *   / kosong — daftar itu dari sumber terdokumentasi, bukan karangan.
+ *   Alamat 1secmail TIDAK butuh daftar ke server: login@domain langsung bisa
+ *   dipakai, inbox dibaca lewat getMessages. Tidak ada sandi server — sandi
+ *   acak yang ditampilkan di app HANYA untuk dipakai saat daftar di situs
+ *   lain, dan itu dijelaskan di layar.
+ * - TempMail.plus (https://tempmail.plus/api/) — kedua. API publik tanpa key,
+ *   TERVERIFIKASI HIDUP via curl 2026-12-08: GET /api/mails?email=... dan
+ *   GET /api/mails/{id}?email=... keduanya HTTP 200 + JSON. Tidak ada
+ *   endpoint daftar domain, jadi daftar domainnya hardcode dari sumber
+ *   publik (mailto.plus, fexpost.com, fexbox.org, mailbox.in.ua, rover.info,
+ *   chitthi.in, fextemp.com, any.pink, merepost.com) — domain-domain itu
+ *   tidak diverifikasi satu per satu MX-nya dari VM ini.
+ * - mail.tm (https://api.mail.tm) — CADANGAN, 1 domain aktif saat dicek
+ *   (euploading.com, 2026-12-08). BUG v1 DIPERBAIKI: GET /domains kadang
+ *   mengembalikan JSONArray mentah, bukan object hydra — v1.1 mem-parse
+ *   KEDUA bentuk itu. mail.tm butuh POST /accounts + POST /token, sandi
+ *   acaknya adalah sandi akun mail.tm-nya.
+ *
+ * JUJUR SOAL DOMAIN (jangan diklaim lain di app):
+ * - @gmail.com TIDAK MUNGKIN jadi domain temp mail — hanya Google yang bisa
+ *   membuat alamat @gmail.com (MX gmail.com menunjuk ke server Google).
+ *   Yang bisa adalah alias Gmail user sendiri (plus/dot), itu bukan temp mail.
+ * - .fun / .my.id: TIDAK ADA provider gratis terverifikasi yang punya domain
+ *   itu. Temp mail hanya bisa memakai domain yang dimiliki provider-nya dan
+ *   MX-nya diarahkan ke server provider itu. Dicek: mail.tm (1 domain),
+ *   mail.gw (tidak merespons dari VM ini), GuerrillaMail (API-nya selalu
+ *   memberi @guerrillamailblock.com — cuma 1 domain efektif).
+ * - Domain 1secmail yang mudah diingat: 1secmail.com / .net / .org; sisanya
+ *   nama pendek .com (wwjmp.com, xojxe.com, yoggm.com, esiix.com, ...).
+ *   TempMail.plus punya any.pink (mudah diingat) + mailto.plus.
  *
  * - Tanpa iklan, tanpa tracker, tanpa akun, tanpa premium lock.
- * - Alamat temp mail itu PUBLIK: siapa pun yang tahu alamatnya bisa
- *   membaca inbox-nya. Jangan dipakai untuk bank / akun utama / OTP sensitif.
- * - API mail.tm gratis, tanpa API key: GET /domains, POST /accounts,
- *   POST /token, GET /messages, GET /messages/{id}.
- * - Tiap alamat dibuat dengan SANDI ACAK YANG KUAT (12 karakter:
- *   huruf besar + kecil + angka + simbol) untuk akun mail.tm-nya.
- *   Sandi itu DITAMPILKAN di layar bersama alamatnya, bisa disalin
- *   (SALIN SANDI), dan tersimpan bersama alamatnya — jadi user bisa
- *   memakai alamat + sandi itu saat daftar di situs lain.
- *   Sandi ini HANYA untuk akun temp mail-nya, BUKAN sandi situs tempat daftar.
- * - Alamat, sandi & token disimpan lokal di SharedPreferences (private) di HP.
- *
- * Alternatif yang dicatat (belum dipakai di v1): Cloudflare temp mail
- * (dreamhunter2333/cloudflare_temp_email) — butuh domain + Workers sendiri.
+ * - Inbox temp mail itu PUBLIK: siapa pun yang tahu alamatnya bisa
+ *   membacanya. Jangan dipakai untuk bank / akun utama / OTP sensitif.
+ * - Pesan error TIDAK PERNAH menampilkan JSON mentah ke user — selalu pesan
+ *   singkat yang mudah dipahami.
  */
 class MainActivity : Activity() {
 
     companion object {
-        private const val BASE = "https://api.mail.tm"
+        private const val MAILTM_BASE = "https://api.mail.tm"
+        private const val ONESEC_BASE = "https://www.1secmail.com/api/v1/"
+        private const val PLUS_BASE = "https://tempmail.plus/api/"
         private const val PREFS = "tempmail"
         private const val KEY_ACCOUNTS = "accounts_json"
         private const val KEY_CURRENT = "current_index"
+        private const val KEY_PROVIDER = "provider"
+        private const val KEY_READ_IDS = "read_ids_json"
         private const val REFRESH_MS = 10_000L // inbox dicek tiap 10 detik
         private const val NOTIF_CHANNEL = "tempmail_baru"
         private const val NOTIF_ID = 1001
         private const val REQ_NOTIF = 2001
         private const val ACCENT = "#0D9488" // teal
         private const val ACCENT_DARK = "#14B8A6"
+
+        const val PROVIDER_ONESEC = "1secmail"
+        const val PROVIDER_PLUS = "tempmailplus"
+        const val PROVIDER_MAILTM = "mailtm"
+
+        // Daftar cadangan 1secmail — dari client open-source terdokumentasi
+        // (tmpmail by Siddharth Dushantha, onesecmail Go) + vrfymail: pool
+        // aktif ±15-25 domain, yang permanen: 1secmail.com/.net/.org.
+        // Dipakai HANYA kalau getDomainList gagal / kosong.
+        private val ONESEC_FALLBACK = listOf(
+            "1secmail.com", "1secmail.net", "1secmail.org",
+            "esiix.com", "wwjmp.com", "xojxe.com", "yoggm.com",
+            "bheps.com", "dcctb.com", "kzccv.com", "qiott.com",
+            "wuuvo.com", "vddaz.com"
+        )
+        // TempMail.plus tidak punya endpoint daftar domain — daftar dari
+        // sumber publik (mailmomy.com, 2026). Tidak diverifikasi MX satu
+        // per satu dari VM ini; API list+read terverifikasi hidup.
+        private val PLUS_DOMAINS = listOf(
+            "mailto.plus", "fexpost.com", "fexbox.org", "mailbox.in.ua",
+            "rover.info", "chitthi.in", "fextemp.com", "any.pink",
+            "merepost.com"
+        )
+        private val PROVIDER_LABELS = listOf(
+            "1secmail — banyak domain (utama)",
+            "TempMail.plus — any.pink dll",
+            "mail.tm — cadangan"
+        )
+        private val PROVIDER_VALUES = listOf(
+            PROVIDER_ONESEC, PROVIDER_PLUS, PROVIDER_MAILTM
+        )
     }
 
     private lateinit var prefs: SharedPreferences
     private lateinit var addressView: TextView
     private lateinit var passwordView: TextView
     private lateinit var statusView: TextView
+    private lateinit var providerSpinner: Spinner
+    private lateinit var providerInfoView: TextView
     private lateinit var domainSpinner: Spinner
     private lateinit var messagesView: ListView
     private lateinit var accountsView: TextView
     private lateinit var bannerView: TextView
     private lateinit var inboxHeaderView: TextView
     private var knownIds: MutableSet<String> = mutableSetOf()
+    private var readIds: MutableSet<String> = mutableSetOf()
     private var lastNewMessage: JSONObject? = null
     private var lastNewPos: Int = -1
 
+    private var provider: String = PROVIDER_ONESEC
     private var domains: List<String> = emptyList()
     private var accounts: MutableList<JSONObject> = mutableListOf()
     private var currentIndex: Int = -1
@@ -123,7 +187,10 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        provider = prefs.getString(KEY_PROVIDER, PROVIDER_ONESEC) ?: PROVIDER_ONESEC
+        if (provider !in PROVIDER_VALUES) provider = PROVIDER_ONESEC
         loadAccounts()
+        loadReadIds()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -189,7 +256,7 @@ class MainActivity : Activity() {
         }
         addressCard.addView(passwordView)
         addressCard.addView(TextView(this).apply {
-            text = "Sandi dibuat otomatis saat alamat dibuat (12 karakter: huruf besar + kecil + angka + simbol). Tersimpan bersama alamatnya — bisa dilihat & disalin lagi kapan saja."
+            text = "Sandi dibuat otomatis saat alamat dibuat (12 karakter: huruf besar + kecil + angka + simbol). Tersimpan bersama alamatnya — bisa dilihat & disalin lagi kapan saja. Untuk 1secmail / TempMail.plus, sandi ini BUKAN sandi server (provider itu tidak pakai sandi) — pakai sandi ini saat daftar di situs lain. Untuk mail.tm, sandi ini adalah sandi akun mail.tm-nya."
             textSize = 12f
             setPadding(0, 4, 0, 0)
         })
@@ -197,6 +264,40 @@ class MainActivity : Activity() {
 
         statusView = TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 0) }
         root.addView(statusView)
+
+        // Provider
+        root.addView(TextView(this).apply {
+            text = "Provider:"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 20, 0, 4)
+        })
+        providerSpinner = Spinner(this)
+        providerSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, PROVIDER_LABELS
+        )
+        providerSpinner.setSelection(PROVIDER_VALUES.indexOf(provider))
+        providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: AdapterView<*>, view: View?, pos: Int, id: Long
+            ) {
+                val next = PROVIDER_VALUES[pos]
+                if (next != provider) {
+                    provider = next
+                    prefs.edit().putString(KEY_PROVIDER, provider).apply()
+                    updateProviderInfo()
+                    fetchDomains()
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>) {}
+        }
+        root.addView(providerSpinner)
+        providerInfoView = TextView(this).apply {
+            textSize = 12f
+            setPadding(0, 6, 0, 0)
+        }
+        root.addView(providerInfoView)
+        updateProviderInfo()
 
         root.addView(TextView(this).apply {
             text = "Domain:"
@@ -278,9 +379,12 @@ class MainActivity : Activity() {
         root.addView(inboxCard)
 
         root.addView(TextView(this).apply {
-            text = "Sumber: API publik gratis mail.tm (api.mail.tm). " +
-                "Email di mail.tm biasanya terhapus otomatis setelah beberapa hari. " +
-                "Alternatif: Cloudflare temp mail (butuh domain sendiri) — belum di v1."
+            text = "Sumber: API publik gratis 1secmail, TempMail.plus, dan mail.tm " +
+                "(tanpa API key). Email temp mail biasanya terhapus otomatis " +
+                "setelah beberapa hari. Catatan jujur: @gmail.com TIDAK BISA " +
+                "jadi domain temp mail — hanya Google yang bisa membuat " +
+                "@gmail.com. Domain .fun / .my.id tidak tersedia di provider " +
+                "gratis yang terverifikasi."
             textSize = 12f
             setPadding(0, 24, 0, 0)
         })
@@ -289,6 +393,14 @@ class MainActivity : Activity() {
         updateAddressView()
         fetchDomains()
         requestNotifPermission()
+    }
+
+    private fun updateProviderInfo() {
+        providerInfoView.text = when (provider) {
+            PROVIDER_ONESEC -> "1secmail: domain paling banyak (±15-25, mis. 1secmail.com, wwjmp.com, xojxe.com). Alamat langsung bisa dipakai, tanpa daftar ke server."
+            PROVIDER_PLUS -> "TempMail.plus: 9 domain (mailto.plus, any.pink, fexpost.com, ...). Alamat langsung bisa dipakai, tanpa daftar ke server."
+            else -> "mail.tm (cadangan): butuh daftar akun ke server. Saat dicek hanya 1 domain aktif (euploading.com)."
+        }
     }
 
     /** Minta izin notifikasi sistem (Android 13+) saat pertama kali dibuka. */
@@ -447,6 +559,8 @@ class MainActivity : Activity() {
         try {
             val arr = JSONArray(raw)
             accounts = MutableList(arr.length()) { arr.getJSONObject(it) }
+            // Akun v1 (mail.tm) tidak punya field provider — anggap mailtm.
+            accounts.forEach { if (!it.has("provider")) it.put("provider", PROVIDER_MAILTM) }
             currentIndex = prefs.getInt(KEY_CURRENT, -1)
                 .coerceIn(-1, accounts.size - 1)
         } catch (_: Exception) {
@@ -464,15 +578,33 @@ class MainActivity : Activity() {
             .apply()
     }
 
+    private fun loadReadIds() {
+        try {
+            val raw = prefs.getString(KEY_READ_IDS, null) ?: return
+            val arr = JSONArray(raw)
+            val set = mutableSetOf<String>()
+            for (i in 0 until arr.length()) set.add(arr.getString(i))
+            readIds = set
+        } catch (_: Exception) {
+            readIds = mutableSetOf()
+        }
+    }
+
+    private fun saveReadIds() {
+        val arr = JSONArray()
+        readIds.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_READ_IDS, arr.toString()).apply()
+    }
+
     // ---------- HTTP (tanpa library tambahan) ----------
 
-    private fun http(
+    private fun httpFull(
+        url: String,
         method: String,
-        path: String,
         token: String? = null,
         body: JSONObject? = null
     ): Pair<Int, String> {
-        val conn = (URL(BASE + path).openConnection() as HttpURLConnection).apply {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 20_000
             readTimeout = 20_000
@@ -495,41 +627,122 @@ class MainActivity : Activity() {
         return code to text
     }
 
+    private fun httpMailtm(
+        method: String,
+        path: String,
+        token: String? = null,
+        body: JSONObject? = null
+    ): Pair<Int, String> = httpFull(MAILTM_BASE + path, method, token, body)
+
+    /** Jalankan di thread latar; kalau gagal, tampilkan pesan singkat yang
+     *  mudah dipahami — JANGAN PERNAH menampilkan JSON mentah ke user. */
     private fun runBg(block: () -> Unit) {
         Thread {
             try {
                 block()
-            } catch (e: Exception) {
-                setStatus("Gagal: ${e.message ?: e.javaClass.simpleName} — periksa internet.")
+            } catch (_: Exception) {
+                setStatus("Gagal memuat — periksa internet lalu tekan Refresh.")
             }
         }.start()
     }
 
-    // ---------- mail.tm ----------
+    // ---------- domain ----------
+
+    /** Parse daftar domain mail.tm: bisa object hydra ATAU JSONArray mentah
+     *  (bug v1: JSONArray mentah membuat app menampilkan error JSON ke user). */
+    private fun parseMailtmDomains(text: String): List<String> {
+        val list = mutableListOf<String>()
+        val trimmed = text.trim()
+        try {
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                for (i in 0 until arr.length()) {
+                    val d = arr.optJSONObject(i) ?: continue
+                    if (d.optBoolean("isActive", true)) list.add(d.optString("domain"))
+                }
+            } else {
+                val members = JSONObject(trimmed).optJSONArray("hydra:member") ?: JSONArray()
+                for (i in 0 until members.length()) {
+                    val d = members.getJSONObject(i)
+                    if (d.optBoolean("isActive", true)) list.add(d.optString("domain"))
+                }
+            }
+        } catch (_: Exception) {
+            // Gagal parse → kembalikan yang sudah terkumpul (bisa kosong).
+        }
+        return list.filter { it.isNotEmpty() }
+    }
 
     private fun fetchDomains() {
-        setStatus("Mengambil daftar domain…")
-        runBg {
-            val (code, text) = http("GET", "/domains")
-            if (code != 200) {
-                setStatus("Gagal ambil domain (HTTP $code). Coba Refresh.")
-                return@runBg
+        when (provider) {
+            PROVIDER_PLUS -> {
+                // TempMail.plus tidak punya endpoint daftar domain.
+                domains = PLUS_DOMAINS
+                runOnUiThread {
+                    domainSpinner.adapter = ArrayAdapter(
+                        this, android.R.layout.simple_spinner_dropdown_item, domains
+                    )
+                    setStatus("Domain tersedia (${domains.size}): ${domains.joinToString(", ")}")
+                }
+                return
             }
-            val members = JSONObject(text).optJSONArray("hydra:member") ?: JSONArray()
-            val list = mutableListOf<String>()
-            for (i in 0 until members.length()) {
-                val d = members.getJSONObject(i)
-                if (d.optBoolean("isActive", true)) list.add(d.optString("domain"))
+            PROVIDER_MAILTM -> {
+                setStatus("Mengambil daftar domain…")
+                runBg {
+                    val (code, text) = httpMailtm("GET", "/domains")
+                    if (code != 200) {
+                        setStatus("Gagal ambil domain. Periksa internet lalu tekan Refresh.")
+                        return@runBg
+                    }
+                    val list = parseMailtmDomains(text)
+                    domains = list
+                    runOnUiThread {
+                        domainSpinner.adapter = ArrayAdapter(
+                            this, android.R.layout.simple_spinner_dropdown_item, domains
+                        )
+                        setStatus(
+                            if (domains.isEmpty()) "Tidak ada domain aktif di mail.tm."
+                            else "Domain tersedia: ${domains.joinToString(", ")}"
+                        )
+                    }
+                }
+                return
             }
-            domains = list
-            runOnUiThread {
-                domainSpinner.adapter = ArrayAdapter(
-                    this, android.R.layout.simple_spinner_dropdown_item, domains
-                )
-                setStatus(
-                    if (domains.isEmpty()) "Tidak ada domain aktif."
-                    else "Domain tersedia: ${domains.joinToString(", ")}"
-                )
+            else -> { // 1secmail (utama)
+                setStatus("Mengambil daftar domain…")
+                runBg {
+                    var list: List<String> = emptyList()
+                    try {
+                        val (code, text) = httpFull(
+                            ONESEC_BASE + "?action=getDomainList", "GET"
+                        )
+                        if (code == 200) {
+                            val arr = JSONArray(text.trim())
+                            val got = mutableListOf<String>()
+                            for (i in 0 until arr.length()) {
+                                val d = arr.optString(i)
+                                if (d.isNotEmpty()) got.add(d)
+                            }
+                            list = got
+                        }
+                    } catch (_: Exception) {
+                        list = emptyList()
+                    }
+                    val usedFallback = list.isEmpty()
+                    if (usedFallback) list = ONESEC_FALLBACK
+                    domains = list
+                    runOnUiThread {
+                        domainSpinner.adapter = ArrayAdapter(
+                            this, android.R.layout.simple_spinner_dropdown_item, domains
+                        )
+                        setStatus(
+                            "Domain tersedia (${domains.size}): ${domains.joinToString(", ")}" +
+                                if (usedFallback) " (daftar cadangan — server domain tidak merespons)"
+                                else ""
+                        )
+                    }
+                }
+                return
             }
         }
     }
@@ -556,6 +769,27 @@ class MainActivity : Activity() {
         return chars.shuffled().joinToString("")
     }
 
+    private fun addLocalAccount(address: String, password: String, prov: String) {
+        val acc = JSONObject().apply {
+            put("address", address)
+            put("password", password)
+            put("provider", prov)
+            put("login", address.substringBefore("@"))
+            put("domain", address.substringAfter("@"))
+            put("token", "")
+        }
+        accounts.add(acc)
+        currentIndex = accounts.size - 1
+        saveAccounts()
+        runOnUiThread {
+            updateAddressView()
+            updateAccountsView()
+            setStatus("Alamat baru dibuat: $address")
+            toast("Alamat + sandi dibuat — salin keduanya dari kartu di atas.")
+        }
+        refreshInbox(silent = true)
+    }
+
     private fun createAccount() {
         val domain = domainSpinner.selectedItem as? String
         if (domain.isNullOrEmpty()) {
@@ -565,9 +799,17 @@ class MainActivity : Activity() {
         }
         val address = "${randomName()}@$domain"
         val password = randomPassword()
+        if (provider != PROVIDER_MAILTM) {
+            // 1secmail & TempMail.plus: alamat langsung bisa dipakai,
+            // tidak perlu daftar ke server.
+            setStatus("Membuat $address …")
+            addLocalAccount(address, password, provider)
+            return
+        }
+        // mail.tm: butuh POST /accounts + POST /token.
         setStatus("Membuat $address …")
         runBg {
-            val (code, _) = http(
+            val (code, _) = httpMailtm(
                 "POST", "/accounts",
                 body = JSONObject().apply {
                     put("address", address)
@@ -575,10 +817,10 @@ class MainActivity : Activity() {
                 }
             )
             if (code !in 200..299) {
-                setStatus("Gagal buat alamat (HTTP $code). Coba lagi.")
+                setStatus("Gagal buat alamat. Periksa internet lalu coba lagi.")
                 return@runBg
             }
-            val (code2, text2) = http(
+            val (code2, text2) = httpMailtm(
                 "POST", "/token",
                 body = JSONObject().apply {
                     put("address", address)
@@ -586,13 +828,16 @@ class MainActivity : Activity() {
                 }
             )
             if (code2 != 200) {
-                setStatus("Alamat dibuat tapi login gagal (HTTP $code2).")
+                setStatus("Alamat dibuat tapi login gagal. Coba lagi.")
                 return@runBg
             }
             val token = JSONObject(text2).optString("token")
             val acc = JSONObject().apply {
                 put("address", address)
                 put("password", password)
+                put("provider", PROVIDER_MAILTM)
+                put("login", address.substringBefore("@"))
+                put("domain", domain)
                 put("token", token)
             }
             accounts.add(acc)
@@ -657,26 +902,103 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---------- inbox ----------
+
+    /** Normalisasi satu email ke bentuk umum: id, from, subject, date, seen. */
+    private fun normMessage(id: String, from: String, subject: String, date: String, seen: Boolean): JSONObject {
+        return JSONObject().apply {
+            put("id", id)
+            put("from", from)
+            put("subject", subject)
+            put("date", date)
+            put("seen", seen)
+        }
+    }
+
     private fun refreshInbox(silent: Boolean) {
         val acc = accounts.getOrNull(currentIndex) ?: run {
             if (!silent) toast("Belum ada alamat — buat dulu.")
             return
         }
         if (!silent) setStatus("Memuat inbox…")
+        val prov = acc.optString("provider", PROVIDER_MAILTM)
+        val login = acc.optString("login")
+        val domain = acc.optString("domain")
+        val address = acc.optString("address")
         runBg {
-            val (code, text) = http("GET", "/messages", token = acc.optString("token"))
-            if (code != 200) {
-                if (!silent) setStatus("Gagal muat inbox (HTTP $code).")
+            val list = mutableListOf<JSONObject>()
+            try {
+                when (prov) {
+                    PROVIDER_ONESEC -> {
+                        val (code, text) = httpFull(
+                            ONESEC_BASE + "?action=getMessages&login=$login&domain=$domain", "GET"
+                        )
+                        if (code != 200) {
+                            if (!silent) setStatus("Gagal muat inbox. Periksa internet lalu tekan Refresh.")
+                            return@runBg
+                        }
+                        val arr = JSONArray(text.trim())
+                        for (i in 0 until arr.length()) {
+                            val m = arr.getJSONObject(i)
+                            val id = m.optString("id")
+                            list.add(normMessage(
+                                id,
+                                m.optString("from", "?"),
+                                m.optString("subject", "(tanpa subjek)"),
+                                m.optString("date", ""),
+                                readIds.contains(id)
+                            ))
+                        }
+                    }
+                    PROVIDER_PLUS -> {
+                        val enc = URLEncoder.encode(address, "UTF-8")
+                        val (code, text) = httpFull(PLUS_BASE + "mails?email=$enc", "GET")
+                        if (code != 200) {
+                            if (!silent) setStatus("Gagal muat inbox. Periksa internet lalu tekan Refresh.")
+                            return@runBg
+                        }
+                        val mailList = JSONObject(text.trim()).optJSONArray("mail_list") ?: JSONArray()
+                        for (i in 0 until mailList.length()) {
+                            val m = mailList.getJSONObject(i)
+                            val id = m.optString("mail_id")
+                            list.add(normMessage(
+                                id,
+                                m.optString("from_mail", "?"),
+                                m.optString("subject", "(tanpa subjek)"),
+                                m.optString("time", ""),
+                                !m.optBoolean("is_new", false)
+                            ))
+                        }
+                    }
+                    else -> { // mail.tm
+                        val (code, text) = httpMailtm(
+                            "GET", "/messages", token = acc.optString("token")
+                        )
+                        if (code != 200) {
+                            if (!silent) setStatus("Gagal muat inbox. Periksa internet lalu tekan Refresh.")
+                            return@runBg
+                        }
+                        val members = parseMailtmMessages(text)
+                        for (i in 0 until members.length()) {
+                            val m = members.getJSONObject(i)
+                            list.add(normMessage(
+                                m.optString("id"),
+                                m.optJSONObject("from")?.optString("address") ?: "?",
+                                m.optString("subject", "(tanpa subjek)"),
+                                m.optString("createdAt", ""),
+                                m.optBoolean("seen", false)
+                            ))
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                if (!silent) setStatus("Gagal muat inbox. Periksa internet lalu tekan Refresh.")
                 return@runBg
             }
-            val members = JSONObject(text).optJSONArray("hydra:member") ?: JSONArray()
-            val list = mutableListOf<JSONObject>()
-            for (i in 0 until members.length()) list.add(members.getJSONObject(i))
             // Deteksi email baru: id yang belum pernah terlihat sebelumnya.
             // Muat pertama kali tidak dianggap "baru" (supaya tidak bunyi terus).
             val newOnes = list.filter { !knownIds.contains(it.optString("id")) }
             val isFirstLoad = knownIds.isEmpty()
-            val previousCount = messages.size
             messages = list
             runOnUiThread {
                 val unread = messages.count { !it.optBoolean("seen", false) }
@@ -688,9 +1010,8 @@ class MainActivity : Activity() {
                 messageAdapter = ArrayAdapter(
                     this, android.R.layout.simple_list_item_1,
                     messages.map { m ->
-                        val from = m.optJSONObject("from")?.optString("address") ?: "?"
                         val badge = if (m.optBoolean("seen", false)) "✓ " else "🆕 BARU  "
-                        "$badge${m.optString("subject", "(tanpa subjek)")}\n$from • ${formatDate(m.optString("createdAt"))}"
+                        "$badge${m.optString("subject", "(tanpa subjek)")}\n${m.optString("from", "?")} • ${formatDate(m.optString("date"))}"
                     }
                 )
                 messagesView.adapter = messageAdapter
@@ -701,21 +1022,29 @@ class MainActivity : Activity() {
                 // Banner + notifikasi sistem hanya untuk email yang benar-benar baru.
                 if (!isFirstLoad && newOnes.isNotEmpty()) {
                     val newest = newOnes.first()
-                    val from = newest.optJSONObject("from")?.optString("address") ?: "?"
+                    val from = newest.optString("from", "?")
                     val subject = newest.optString("subject", "(tanpa subjek)")
-                    val snippet = newest.optString("intro", "").take(80)
                     lastNewMessage = newest
                     lastNewPos = messages.indexOfFirst { it.optString("id") == newest.optString("id") }
-                    bannerView.text = "📬 Email baru!\n$from\n$subject\n$snippet\n(Ketuk untuk buka)"
+                    bannerView.text = "📬 Email baru!\n$from\n$subject\n(Ketuk untuk buka)"
                     bannerView.visibility = View.VISIBLE
-                    showSystemNotification(from, subject, snippet)
+                    showSystemNotification(from, subject, "")
                     toast("Email baru: $subject")
                 }
                 // Catat semua id yang sudah terlihat.
                 knownIds.addAll(list.map { it.optString("id") })
-                // Ganti alamat → reset penanda supaya inbox alamat baru dimuat bersih.
-                if (previousCount == 0 && isFirstLoad) knownIds.addAll(list.map { it.optString("id") })
             }
+        }
+    }
+
+    /** Parse daftar pesan mail.tm: object hydra ATAU JSONArray mentah. */
+    private fun parseMailtmMessages(text: String): JSONArray {
+        val trimmed = text.trim()
+        return try {
+            if (trimmed.startsWith("[")) JSONArray(trimmed)
+            else JSONObject(trimmed).optJSONArray("hydra:member") ?: JSONArray()
+        } catch (_: Exception) {
+            JSONArray()
         }
     }
 
@@ -723,23 +1052,77 @@ class MainActivity : Activity() {
         val msg = messages.getOrNull(pos) ?: return
         val acc = accounts.getOrNull(currentIndex) ?: return
         val id = msg.optString("id")
+        val prov = acc.optString("provider", PROVIDER_MAILTM)
         setStatus("Membuka email…")
         runBg {
-            val (code, resp) = http("GET", "/messages/$id", token = acc.optString("token"))
-            if (code != 200) {
-                setStatus("Gagal buka email (HTTP $code).")
+            var from = msg.optString("from", "?")
+            var subject = msg.optString("subject", "(tanpa subjek)")
+            var bodyText: String
+            try {
+                when (prov) {
+                    PROVIDER_ONESEC -> {
+                        val login = acc.optString("login")
+                        val domain = acc.optString("domain")
+                        val (code, text) = httpFull(
+                            ONESEC_BASE + "?action=readMessage&login=$login&domain=$domain&id=$id", "GET"
+                        )
+                        if (code != 200) {
+                            setStatus("Gagal buka email. Periksa internet lalu coba lagi.")
+                            return@runBg
+                        }
+                        val obj = JSONObject(text.trim())
+                        from = obj.optString("from", from)
+                        subject = obj.optString("subject", subject)
+                        bodyText = obj.optString("textBody").ifEmpty {
+                            obj.optString("body").ifEmpty {
+                                val html = obj.optString("htmlBody")
+                                if (html.isEmpty()) "(isi kosong)"
+                                else Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
+                            }
+                        }
+                    }
+                    PROVIDER_PLUS -> {
+                        val enc = URLEncoder.encode(acc.optString("address"), "UTF-8")
+                        val (code, text) = httpFull(PLUS_BASE + "mails/$id?email=$enc", "GET")
+                        if (code != 200) {
+                            setStatus("Gagal buka email. Periksa internet lalu coba lagi.")
+                            return@runBg
+                        }
+                        val obj = JSONObject(text.trim())
+                        from = obj.optString("from", from)
+                        subject = obj.optString("subject", subject)
+                        bodyText = obj.optString("text").ifEmpty {
+                            val html = obj.optString("html")
+                            if (html.isEmpty()) "(isi kosong)"
+                            else Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
+                        }
+                    }
+                    else -> { // mail.tm
+                        val (code, resp) = httpMailtm(
+                            "GET", "/messages/$id", token = acc.optString("token")
+                        )
+                        if (code != 200) {
+                            setStatus("Gagal buka email. Periksa internet lalu coba lagi.")
+                            return@runBg
+                        }
+                        val obj = JSONObject(resp)
+                        bodyText = obj.optString("text").ifEmpty {
+                            val html = obj.optString("html")
+                            if (html.isEmpty()) "(isi kosong)"
+                            else Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
+                        }
+                        from = obj.optJSONObject("from")?.optString("address") ?: from
+                        subject = obj.optString("subject", subject)
+                    }
+                }
+            } catch (_: Exception) {
+                setStatus("Gagal buka email. Periksa internet lalu coba lagi.")
                 return@runBg
             }
-            val obj = JSONObject(resp)
-            val bodyText = obj.optString("text").ifEmpty {
-                val html = obj.optString("html")
-                if (html.isEmpty()) "(isi kosong)"
-                else Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
-            }
-            val from = obj.optJSONObject("from")?.optString("address") ?: "?"
-            val subject = obj.optString("subject", "(tanpa subjek)")
             runOnUiThread {
                 msg.put("seen", true)
+                readIds.add(id)
+                saveReadIds()
                 if (lastNewMessage?.optString("id") == id) bannerView.visibility = View.GONE
                 val view = TextView(this).apply {
                     text = "Dari: $from\nSubjek: $subject\n\n$bodyText"
@@ -752,9 +1135,12 @@ class MainActivity : Activity() {
                     .setView(scroll)
                     .setPositiveButton("Tutup", null)
                     .show()
-                runBg {
-                    http("PATCH", "/messages/$id", token = acc.optString("token"),
-                        body = JSONObject().apply { put("seen", true) })
+                messageAdapter?.notifyDataSetChanged()
+                if (prov == PROVIDER_MAILTM) {
+                    runBg {
+                        httpMailtm("PATCH", "/messages/$id", token = acc.optString("token"),
+                            body = JSONObject().apply { put("seen", true) })
+                    }
                 }
             }
         }
@@ -769,8 +1155,11 @@ class MainActivity : Activity() {
             .setTitle("Hapus alamat ini?")
             .setMessage("${acc.optString("address")}\n\nEmail di alamat ini akan hilang. Lanjutkan?")
             .setPositiveButton("Hapus") { _, _ ->
-                val token = acc.optString("token")
-                runBg { http("DELETE", "/accounts/me", token = token) }
+                if (acc.optString("provider") == PROVIDER_MAILTM) {
+                    val token = acc.optString("token")
+                    runBg { httpMailtm("DELETE", "/accounts/me", token = token) }
+                }
+                // 1secmail & TempMail.plus: tidak ada API hapus — hapus lokal saja.
                 accounts.removeAt(currentIndex)
                 currentIndex = if (accounts.isEmpty()) -1 else 0
                 saveAccounts()
@@ -784,15 +1173,26 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun formatDate(iso: String): String {
-        return try {
-            val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
+    private fun formatDate(raw: String): String {
+        if (raw.isEmpty()) return ""
+        // ISO: potong ke 19 karakter pertama ("2026-12-08T10:00:00").
+        val iso = if (raw.length >= 19 && raw[10] == 'T') raw.substring(0, 19) else raw
+        val attempts = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss" to iso,
+            "yyyy-MM-dd HH:mm:ss" to raw,
+            "EEE, dd MMM yyyy HH:mm:ss Z" to raw
+        )
+        for ((pattern, input) in attempts) {
+            try {
+                val parser = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val date: Date = parser.parse(input) ?: continue
+                return SimpleDateFormat("dd MMM HH:mm", Locale("id")).format(date)
+            } catch (_: Exception) {
+                continue
             }
-            val date: Date = parser.parse(iso.substring(0, 19)) ?: return iso
-            SimpleDateFormat("dd MMM HH:mm", Locale("id")).format(date)
-        } catch (_: Exception) {
-            iso
         }
+        return raw
     }
 }
