@@ -1,8 +1,23 @@
-# Temp Mail — buatan sendiri (v1.3)
+# Temp Mail — buatan sendiri (v1.4)
 
 Aplikasi Temp Mail gratis, tanpa iklan, tanpa tracker, tanpa akun, tanpa
 premium lock. Dibangun dari API publik gratis **TempMail.plus** (utama),
 **1secmail**, dan **mail.tm** (cadangan) — tanpa API key.
+
+## Fitur v1.4 — cepat, responsif, OTP
+
+- **Provider utama tetap TempMail.plus** (terbukti hidup di v1.3).
+  TempMail.tw TIDAK dipakai — API-nya minta key berbayar (dicek langsung).
+- **Lebih cepat + responsif:** auto-refresh inbox tiap **5 detik** (dari
+  10 detik), timeout HTTP 10 detik supaya gagal cepat, refresh yang
+  sedang jalan tidak ditumpuk, semua network di thread latar (UI tidak
+  pernah beku).
+- **OTP otomatis:** saat buka email, kode OTP (4-8 digit, diutamakan yang
+  dekat kata code/kode/OTP/verification) diekstrak dan ditampilkan BESAR
+  di atas isi email dengan tombol **SALIN KODE**. Di daftar inbox, kode
+  dari subjek juga ditampilkan. Diuji dengan 9 contoh isi email
+  (teks biasa + HTML): 9/9 lolos, termasuk tidak salah mengira harga
+  "total 150000" sebagai OTP.
 
 ## Fitur v1.3 — inbox kosong diperbaiki
 
@@ -40,7 +55,7 @@ merespons** — TLS tersambung lalu server menutup dengan empty reply
   Untuk 1secmail / TempMail.plus sandi ini BUKAN sandi server (provider itu
   tidak pakai sandi) — pakai saat daftar di situs lain. Untuk mail.tm, sandi
   ini adalah sandi akun mail.tm-nya.
-- Inbox: daftar email masuk, auto-refresh tiap 10 detik + tombol Refresh, buka isi email (teks / HTML sederhana), tandai sudah dibaca
+- Inbox: daftar email masuk, auto-refresh tiap 5 detik + tombol Refresh, buka isi email (teks / HTML sederhana), tandai sudah dibaca
 - Pemberitahuan email baru: banner di dalam app (pengirim + subjek, ketuk untuk buka) + notifikasi sistem Android (izin POST_NOTIFICATIONS diminta saat pertama buka)
 - Email baru ditandai "🆕 BARU" di daftar, dan jumlah belum dibaca dihitung di atas inbox
 - Simpan beberapa alamat, ketuk untuk ganti antar alamat, hapus alamat
@@ -66,7 +81,7 @@ Aplikasi ini ditulis baru dari nol.
 
 GitHub Actions (`.github/workflows/android.yml`), gratis:
 AGP 8.9.1, Gradle 8.11.1, Kotlin 2.0.21, JDK 17, compileSdk/targetSdk 36,
-minSdk 26. Package `com.muse.tempmail` v0.1.3.
+minSdk 26. Package `com.muse.tempmail` v0.1.4.
 
 ## Alternatif (belum dipakai)
 
