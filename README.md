@@ -1,8 +1,28 @@
-# Temp Mail — buatan sendiri (v1.2)
+# Temp Mail — buatan sendiri (v1.3)
 
 Aplikasi Temp Mail gratis, tanpa iklan, tanpa tracker, tanpa akun, tanpa
-premium lock. Dibangun dari API publik gratis **1secmail** (utama),
-**TempMail.plus**, dan **mail.tm** (cadangan) — tanpa API key.
+premium lock. Dibangun dari API publik gratis **TempMail.plus** (utama),
+**1secmail**, dan **mail.tm** (cadangan) — tanpa API key.
+
+## Fitur v1.3 — inbox kosong diperbaiki
+
+Bukti: user kirim email dari Gmail sendiri ke alamat temp mail, inbox
+TETAP kosong. Uji langsung: **1secmail (provider default v1.1/v1.2) tidak
+merespons** — TLS tersambung lalu server menutup dengan empty reply
+(HTTP 000, berulang). TempMail.plus dan mail.tm terbukti hidup.
+
+- **Provider utama jadi TempMail.plus** (terbukti hidup: list + read
+  mengembalikan email asli yang masuk hari itu). 1secmail diturunkan
+  jadi pilihan kedua; pengguna lama 1secmail dipindah otomatis ke
+  TempMail.plus saat pertama buka v1.3 (alamat lama tetap tersimpan).
+- **Status "Terakhir dicek" di atas inbox:** jam + jumlah email, atau
+  GAGAL + pesan error + HTTP code — kegagalan tidak lagi diam-diam.
+- **Tombol TES INBOX:** cek paksa + laporkan provider, alamat, HTTP
+  code, dan jumlah email.
+- **Token mail.tm di-refresh otomatis** saat GET /messages 401 (dulu:
+  token kedaluwarsa = inbox kosong selamanya).
+- Guard parse 1secmail: balasan kosong / bukan JSON dilaporkan sebagai
+  "server tidak merespons", bukan inbox kosong.
 
 ## Fitur v1.2
 
@@ -10,8 +30,9 @@ premium lock. Dibangun dari API publik gratis **1secmail** (utama),
 
 ## Fitur v1.1
 
-- Pilih PROVIDER: 1secmail (domain paling banyak, ±15-25), TempMail.plus
-  (9 domain, termasuk any.pink), mail.tm (cadangan, 1 domain aktif)
+- Pilih PROVIDER: TempMail.plus (utama, terbukti hidup), 1secmail
+  (domain paling banyak, ±15-25, tapi sering tidak merespons), mail.tm
+  (cadangan, 1 domain aktif)
 - Pilih DOMAIN dari dropdown — semua domain provider ditampilkan, bukan acak saja
 - Buat alamat temp mail baru, tampil besar + tombol SALIN
 - SANDI acak 12 karakter tiap alamat (huruf besar + kecil + angka + simbol),
@@ -45,7 +66,7 @@ Aplikasi ini ditulis baru dari nol.
 
 GitHub Actions (`.github/workflows/android.yml`), gratis:
 AGP 8.9.1, Gradle 8.11.1, Kotlin 2.0.21, JDK 17, compileSdk/targetSdk 36,
-minSdk 26. Package `com.muse.tempmail` v0.1.2.
+minSdk 26. Package `com.muse.tempmail` v0.1.3.
 
 ## Alternatif (belum dipakai)
 
