@@ -1,7 +1,7 @@
-// Temp Mail v1.3 — app module. (v1.3: inbox kosong diperbaiki — provider
-// utama jadi TempMail.plus yang terbukti hidup, 1secmail diturunkan karena
-// tidak merespons; token mail.tm di-refresh saat 401; status "Terakhir
-// dicek" + tombol TES INBOX.)
+// Temp Mail v1.4 — app module. (v1.4: cepat + responsif + OTP — provider
+// utama TETAP TempMail.plus yang terbukti hidup; auto-refresh 5 detik;
+// OTP diekstrak otomatis saat buka email + tombol SALIN KODE.
+// TempMail.tw TIDAK dipakai — API-nya minta key berbayar.)
 // API publik gratis TempMail.plus (utama), 1secmail, mail.tm (cadangan),
 // tanpa API key. Tanpa library jaringan tambahan: HttpURLConnection +
 // org.json (bawaan Android). Tanpa iklan, tanpa tracker, tanpa root.
@@ -18,8 +18,8 @@ android {
         applicationId = "com.muse.tempmail"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
     }
 
     buildTypes {
