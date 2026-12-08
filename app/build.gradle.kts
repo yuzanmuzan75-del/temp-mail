@@ -1,4 +1,4 @@
-// Temp Mail v1.1 — app module.
+// Temp Mail v1.2 — app module. (v1.2: nama alamat bisa diedit.)
 // API publik gratis 1secmail (utama), TempMail.plus, mail.tm (cadangan),
 // tanpa API key. Tanpa library jaringan tambahan: HttpURLConnection +
 // org.json (bawaan Android). Tanpa iklan, tanpa tracker, tanpa root.
@@ -15,8 +15,8 @@ android {
         applicationId = "com.muse.tempmail"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
     }
 
     buildTypes {
