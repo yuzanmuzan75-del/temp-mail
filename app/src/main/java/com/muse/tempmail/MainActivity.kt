@@ -28,6 +28,9 @@ import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
+import android.text.Editable
+import android.text.TextWatcher
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
@@ -49,7 +52,8 @@ import java.util.TimeZone
 import kotlin.random.Random
 
 /**
- * Temp Mail v1.1 — buatan sendiri, 3 provider gratis tanpa API key.
+ * Temp Mail v1.2 — buatan sendiri, 3 provider gratis tanpa API key.
+ * v1.2: nama alamat bisa DIEDIT (bukan acak saja).
  *
  * PROVIDER (dipilih di layar, 1secmail = utama):
  * - 1secmail (https://www.1secmail.com/api/v1/) — UTAMA, domain PALING BANYAK.
@@ -150,6 +154,8 @@ class MainActivity : Activity() {
     private lateinit var providerSpinner: Spinner
     private lateinit var providerInfoView: TextView
     private lateinit var domainSpinner: Spinner
+    private lateinit var nameInput: EditText
+    private lateinit var namePreviewView: TextView
     private lateinit var messagesView: ListView
     private lateinit var accountsView: TextView
     private lateinit var bannerView: TextView
@@ -308,6 +314,44 @@ class MainActivity : Activity() {
         domainSpinner = Spinner(this)
         root.addView(domainSpinner)
 
+        // Nama alamat (v1.2) — bisa diedit, tidak ngasal/acak saja.
+        root.addView(TextView(this).apply {
+            text = "Nama alamat:"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 20, 0, 4)
+        })
+        nameInput = EditText(this).apply {
+            hint = "misal: budi123 (kosong = acak)"
+            textSize = 16f
+            setPadding(24, 24, 24, 24)
+            background = GradientDrawable().apply {
+                setColor(cardBg)
+                cornerRadius = 40f
+                setStroke(3, accent)
+            }
+        }
+        root.addView(nameInput)
+        namePreviewView = TextView(this).apply {
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 8, 0, 0)
+        }
+        root.addView(namePreviewView)
+        root.addView(button("🎲  ACAK NAMA") {
+            nameInput.setText(randomName())
+            nameInput.setSelection(nameInput.text.length)
+        })
+        nameInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { updateNamePreview() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        domainSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>, view: View?, pos: Int, id: Long) { updateNamePreview() }
+            override fun onNothingSelected(parent: AdapterView<*>) {}
+        }
+
         root.addView(primaryButton("＋  BUAT ALAMAT BARU") { createAccount() })
         root.addView(button("SALIN ALAMAT") { copyAddress() })
         root.addView(button("SALIN SANDI") { copyPassword() })
@@ -381,7 +425,9 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply {
             text = "Sumber: API publik gratis 1secmail, TempMail.plus, dan mail.tm " +
                 "(tanpa API key). Email temp mail biasanya terhapus otomatis " +
-                "setelah beberapa hari. Catatan jujur: @gmail.com TIDAK BISA " +
+                "setelah beberapa hari. Nama alamat bisa diketik sendiri di kolom " +
+                "\"Nama alamat\" (huruf/angka/titik/underscore/dash saja) atau " +
+                "tombol ACAK NAMA. Catatan jujur: @gmail.com TIDAK BISA " +
                 "jadi domain temp mail — hanya Google yang bisa membuat " +
                 "@gmail.com. Domain .fun / .my.id tidak tersedia di provider " +
                 "gratis yang terverifikasi."
@@ -747,6 +793,28 @@ class MainActivity : Activity() {
         }
     }
 
+    /** v1.2 — bersihkan nama yang diketik user: huruf kecil saja, hanya
+     *  huruf/angka/titik/underscore/dash, buang spasi & karakter lain,
+     *  buang titik/dash/underscore di awal-akhir, maks 64 karakter.
+     *  Hasil kosong = "" (pemanggil memakai nama acak). */
+    private fun sanitizeName(raw: String): String {
+        val cleaned = raw.lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9._-]"), "")
+            .trim('.', '-', '_')
+        return if (cleaned.length > 64) cleaned.substring(0, 64) else cleaned
+    }
+
+    private fun updateNamePreview() {
+        val domain = domainSpinner.selectedItem as? String
+        if (domain.isNullOrEmpty()) {
+            namePreviewView.text = ""
+            return
+        }
+        val typed = sanitizeName(nameInput.text.toString())
+        val login = typed.ifEmpty { "(acak)" }
+        namePreviewView.text = "Alamat jadinya: $login@$domain"
+    }
+
     private fun randomName(length: Int = 10): String {
         val chars = "abcdefghijklmnopqrstuvwxyz0123456789"
         return (1..length).map { chars[Random.nextInt(chars.length)] }.joinToString("")
@@ -797,13 +865,36 @@ class MainActivity : Activity() {
             fetchDomains()
             return
         }
-        val address = "${randomName()}@$domain"
+        // v1.2: nama bisa diketik user; kalau kosong / tidak valid setelah
+        // dibersihkan, pakai nama acak seperti sebelumnya.
+        val typed = sanitizeName(nameInput.text.toString())
+        if (nameInput.text.toString().isNotEmpty() && typed.isEmpty()) {
+            toast("Nama tidak valid — pakai huruf/angka/titik/underscore/dash saja.")
+            return
+        }
+        val login = typed.ifEmpty { randomName() }
+        val address = "$login@$domain"
         val password = randomPassword()
         if (provider != PROVIDER_MAILTM) {
-            // 1secmail & TempMail.plus: alamat langsung bisa dipakai,
-            // tidak perlu daftar ke server.
-            setStatus("Membuat $address …")
-            addLocalAccount(address, password, provider)
+            // 1secmail & TempMail.plus: alamat langsung bisa dipakai, tidak
+            // perlu daftar ke server. Tapi nama BISA sudah dipakai orang
+            // lain — cek dulu: kalau inbox nama itu sudah berisi email,
+            // kemungkinan besar namanya sudah dipakai.
+            setStatus("Mengecek nama $address …")
+            runBg {
+                val taken = isNameTaken(login, domain)
+                if (taken == true) {
+                    setStatus("Nama sudah dipakai, coba nama lain.")
+                    runOnUiThread { toast("Nama sudah dipakai, coba nama lain.") }
+                    return@runBg
+                }
+                if (taken == null) {
+                    // Tidak bisa dicek (internet/server gagal) — lanjut saja,
+                    // inbox kosong tetap bisa dipakai.
+                    setStatus("Tidak bisa mengecek nama (internet?) — lanjut membuat $address …")
+                }
+                addLocalAccount(address, password, provider)
+            }
             return
         }
         // mail.tm: butuh POST /accounts + POST /token.
@@ -816,6 +907,12 @@ class MainActivity : Activity() {
                     put("password", password)
                 }
             )
+            if (code == 422 || code == 409 || code == 400) {
+                // 422 = validasi / alamat sudah ada, 409 = konflik.
+                setStatus("Nama sudah dipakai, coba nama lain.")
+                runOnUiThread { toast("Nama sudah dipakai, coba nama lain.") }
+                return@runBg
+            }
             if (code !in 200..299) {
                 setStatus("Gagal buat alamat. Periksa internet lalu coba lagi.")
                 return@runBg
@@ -850,6 +947,37 @@ class MainActivity : Activity() {
                 toast("Alamat + sandi dibuat — salin keduanya dari kartu di atas.")
             }
             refreshInbox(silent = true)
+        }
+    }
+
+    /** v1.2 — cek apakah nama sudah dipakai (1secmail / TempMail.plus).
+     *  true = inbox nama itu sudah berisi email (sudah dipakai orang lain),
+     *  false = inbox kosong (kemungkinan besar belum dipakai),
+     *  null = tidak bisa dicek (internet/server gagal). Jujur: untuk
+     *  provider ini tidak ada API "cek nama" — inbox berisi adalah satu-
+     *  satunya sinyal yang bisa dicek, dan nama yang inbox-nya masih kosong
+     *  tetap BISA dipakai orang lain di saat yang sama. */
+    private fun isNameTaken(login: String, domain: String): Boolean? {
+        return try {
+            when (provider) {
+                PROVIDER_ONESEC -> {
+                    val (code, text) = httpFull(
+                        ONESEC_BASE + "?action=getMessages&login=$login&domain=$domain", "GET"
+                    )
+                    if (code != 200) return null
+                    JSONArray(text.trim()).length() > 0
+                }
+                PROVIDER_PLUS -> {
+                    val enc = URLEncoder.encode("$login@$domain", "UTF-8")
+                    val (code, text) = httpFull(PLUS_BASE + "mails?email=$enc", "GET")
+                    if (code != 200) return null
+                    val list = JSONObject(text.trim()).optJSONArray("mail_list") ?: JSONArray()
+                    list.length() > 0
+                }
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
