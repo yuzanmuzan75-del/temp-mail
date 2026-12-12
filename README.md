@@ -1,8 +1,34 @@
-# Temp Mail — buatan sendiri (v1.5)
+# Temp Mail — buatan sendiri (v1.6)
 
 Aplikasi Temp Mail gratis, tanpa iklan, tanpa tracker, tanpa akun, tanpa
 premium lock. Dibangun dari API publik gratis **TempMail.plus** (utama),
-**1secmail**, dan **mail.tm** (cadangan) — tanpa API key.
+**1secmail**, dan **mail.tm** (cadangan) — tanpa API key. Sejak v1.6 ada
+mode **Domain Sendiri** yang awet (backend Cloudflare milik pengguna).
+
+## Fitur v1.6 — mode Domain Sendiri (awet)
+
+- Provider baru **Domain Sendiri — AWET**: alamat di domain milik
+  pengguna sendiri (misal subdomain gratis `nama.eu.org`, atau `.my.id`)
+  dengan backend `dreamhunter2333/cloudflare_temp_email` (Cloudflare
+  Worker + D1) milik pengguna. Berbeda dengan provider publik yang
+  alamat/inbox-nya dibatasi waktu, alamat Domain Sendiri tersimpan di HP
+  beserta tokennya dan bisa dibuka lagi sesudah APK ditutup, selama
+  domain + Worker + D1 pengguna masih aktif.
+- Di kartu **DOMAIN SENDIRI**, pengguna mengisi **Worker URL** (HTTPS
+  wajib; HTTP hanya localhost untuk tes) dan **domain**, lalu menekan
+  **TES KONEKSI** (`GET /open_api/settings`). APK memeriksa domain
+  terdaftar di Worker, pembuatan alamat aktif, dan Turnstile/PASSWORDS
+  mati — dengan pesan perbaikan yang jelas kalau belum siap.
+- Buat alamat lewat `POST /api/new_address`, inbox auto-refresh lewat
+  `GET /api/parsed_mails` (Bearer JWT alamat), buka email
+  `GET /api/parsed_mail/{id}`, hapus alamat `DELETE /api/delete_address`.
+  Endpoint dibuktikan dari kode sumber repo resmi; logika validasi ada di
+  `OwnDomainLogic.kt` dan di-unit-test (25 kasus).
+- **Tanpa secret di APK:** tidak ada admin password/API token/JWT_SECRET
+  yang ditanam atau diminta. Yang diisi pengguna hanya Worker URL publik
+  dan domainnya. Panduan setup: `cloudflare-deploy/LANGKAH-SETUP.md` di
+  workspace proyek (EU.org gratis + Cloudflare).
+- Provider publik lama tetap ada sebagai pilihan cadangan.
 
 ## Fitur v1.5 — diagnosa inbox kosong
 

@@ -1,3 +1,5 @@
+// Temp Mail v1.6 — app module. (v1.6: mode Domain Sendiri Cloudflare
+// yang awet — OwnDomainLogic.kt; provider publik lama tetap ada.)
 // Temp Mail v1.5 — app module. (v1.4: cepat + responsif + OTP — provider
 // utama TETAP TempMail.plus yang terbukti hidup; auto-refresh 5 detik;
 // OTP diekstrak otomatis saat buka email + tombol SALIN KODE.
@@ -18,8 +20,8 @@ android {
         applicationId = "com.muse.tempmail"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.1.5"
+        versionCode = 7
+        versionName = "0.1.6"
     }
 
     buildTypes {

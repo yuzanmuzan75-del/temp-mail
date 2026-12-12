@@ -52,7 +52,17 @@ import java.util.TimeZone
 import kotlin.random.Random
 
 /**
- * Temp Mail v1.5 — buatan sendiri, 3 provider gratis tanpa API key.
+ * Temp Mail v1.6 — buatan sendiri, 3 provider publik gratis tanpa API
+ * key + mode Domain Sendiri (Cloudflare) yang AWET: alamat di domain
+ * milik pengguna sendiri (misal nama.eu.org gratis / .my.id), backend
+ * dreamhunter2333/cloudflare_temp_email (Worker + D1). Endpoint dan
+ * bentuk respons dibuktikan dari kode sumber repo resmi — lihat
+ * OwnDomainLogic.kt. JWT alamat dari /api/new_address tidak punya exp,
+ * disimpan bersama alamat di HP; alamat bisa dibuka lagi sesudah APK
+ * ditutup selama domain + Worker + D1 pengguna masih aktif. APK TIDAK
+ * menanam secret/admin password/API token apa pun — pengguna hanya
+ * mengisi Worker URL publik + domainnya sendiri.
+ * v1.5 — diagnosa inbox kosong + perbaikan bug migrasi v1.3.
  * v1.5: DIAGNOSA inbox kosong + perbaikan bug migrasi v1.3 + daftar
  * domain TempMail.plus diperbaiki (chitthi.in dihapus, fex.in masuk).
  * v1.4: CEPAT + RESPONSIF + OTP. Provider UTAMA tetap TempMail.plus
@@ -141,6 +151,8 @@ class MainActivity : Activity() {
         private const val KEY_CURRENT = "current_index"
         private const val KEY_PROVIDER = "provider"
         private const val KEY_READ_IDS = "read_ids_json"
+        private const val KEY_WORKER_URL = "own_worker_url"
+        private const val KEY_OWN_DOMAIN = "own_domain"
         private const val REFRESH_MS = 5_000L // v1.4: inbox dicek tiap 5 detik
         private const val NOTIF_CHANNEL = "tempmail_baru"
         private const val NOTIF_ID = 1001
@@ -151,6 +163,7 @@ class MainActivity : Activity() {
         const val PROVIDER_ONESEC = "1secmail"
         const val PROVIDER_PLUS = "tempmailplus"
         const val PROVIDER_MAILTM = "mailtm"
+        const val PROVIDER_OWN = "domain-sendiri"
 
         // Daftar cadangan 1secmail — dari client open-source terdokumentasi
         // (tmpmail by Siddharth Dushantha, onesecmail Go) + vrfymail: pool
@@ -176,12 +189,13 @@ class MainActivity : Activity() {
             "merepost.com"
         )
         private val PROVIDER_LABELS = listOf(
-            "TempMail.plus — terbukti hidup (utama)",
+            "TempMail.plus — publik sementara (utama)",
+            "Domain Sendiri — AWET (perlu setup Cloudflare sekali)",
             "1secmail — banyak domain (sering tidak merespons)",
             "mail.tm — cadangan"
         )
         private val PROVIDER_VALUES = listOf(
-            PROVIDER_PLUS, PROVIDER_ONESEC, PROVIDER_MAILTM
+            PROVIDER_PLUS, PROVIDER_OWN, PROVIDER_ONESEC, PROVIDER_MAILTM
         )
     }
 
@@ -191,6 +205,10 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var providerSpinner: Spinner
     private lateinit var providerInfoView: TextView
+    private var ownCard: LinearLayout? = null
+    private var workerUrlInput: EditText? = null
+    private var ownDomainInput: EditText? = null
+    private var ownStatusView: TextView? = null
     private lateinit var domainSpinner: Spinner
     private lateinit var nameInput: EditText
     private lateinit var namePreviewView: TextView
@@ -373,6 +391,63 @@ class MainActivity : Activity() {
             setPadding(0, 6, 0, 0)
         }
         root.addView(providerInfoView)
+
+        // v1.6 — kartu pengaturan Domain Sendiri (hanya tampil saat
+        // provider Domain Sendiri dipilih). Pengguna mengisi Worker URL
+        // publik + domainnya sendiri; TIDAK ada secret yang diminta.
+        val ownSettingsCard = card()
+        ownSettingsCard.addView(TextView(this).apply {
+            text = "DOMAIN SENDIRI (AWET)"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accent)
+        })
+        ownSettingsCard.addView(TextView(this).apply {
+            text = "Alamat di domain milikmu sendiri (misal nama.eu.org gratis, atau .my.id) dengan backend Cloudflare Worker + D1 milikmu. Alamatnya awet dan tersimpan di HP — bisa dibuka lagi sesudah APK ditutup, selama domain + Worker kamu aktif. Beda dengan provider publik di atas yang alamat/inbox-nya dibatasi waktu oleh provider.\n\nIsi Worker URL dan domain kamu, lalu tekan TES KONEKSI. Jangan isi password admin / API token / JWT_SECRET di sini — APK tidak membutuhkannya."
+            textSize = 13f
+            setPadding(0, 6, 0, 6)
+        })
+        fun ownInput(hintText: String, saved: String?): EditText = EditText(this).apply {
+            hint = hintText
+            setText(saved ?: "")
+            textSize = 15f
+            setPadding(24, 24, 24, 24)
+            background = GradientDrawable().apply {
+                setColor(cardBg)
+                cornerRadius = 40f
+                setStroke(3, accent)
+            }
+        }
+        ownSettingsCard.addView(TextView(this).apply {
+            text = "Worker URL:"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 10, 0, 4)
+        })
+        workerUrlInput = ownInput(
+            "https://temp-email-api.nama.workers.dev",
+            prefs.getString(KEY_WORKER_URL, "")
+        )
+        ownSettingsCard.addView(workerUrlInput)
+        ownSettingsCard.addView(TextView(this).apply {
+            text = "Domain kamu:"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 14, 0, 4)
+        })
+        ownDomainInput = ownInput(
+            "misal: nama.eu.org",
+            prefs.getString(KEY_OWN_DOMAIN, "")
+        )
+        ownSettingsCard.addView(ownDomainInput)
+        ownSettingsCard.addView(primaryButton("🔌  TES KONEKSI") { testOwnConnection() })
+        ownStatusView = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, 8, 0, 0)
+        }
+        ownSettingsCard.addView(ownStatusView)
+        ownCard = ownSettingsCard
+        root.addView(ownSettingsCard)
         updateProviderInfo()
 
         root.addView(TextView(this).apply {
@@ -513,7 +588,11 @@ class MainActivity : Activity() {
         root.addView(inboxCard)
 
         root.addView(TextView(this).apply {
-            text = "Sumber: API publik gratis TempMail.plus, 1secmail, dan mail.tm " +
+            text = "Sumber: API publik gratis TempMail.plus, 1secmail, mail.tm, " +
+                "dan mode Domain Sendiri (backend Cloudflare Worker + D1 " +
+                "milikmu, alamat awet). v1.6: pilih provider Domain " +
+                "Sendiri, isi Worker URL + domain kamu, TES KONEKSI, lalu " +
+                "buat alamat seperti biasa. " +
                 "(tanpa API key). v1.5: baris \"Dicek:\" di atas inbox " +
                 "menunjukkan provider + alamat yang sedang dicek; kalau " +
                 "server merespons tapi 0 email, ikuti petunjuk di baris itu. " +
@@ -542,12 +621,16 @@ class MainActivity : Activity() {
     /** v1.5 — nama pendek provider untuk baris diagnosa. */
     private fun providerLabel(prov: String): String = when (prov) {
         PROVIDER_PLUS -> "TempMail.plus"
+        PROVIDER_OWN -> "Domain Sendiri"
         PROVIDER_ONESEC -> "1secmail"
         else -> "mail.tm"
     }
 
     private fun updateProviderInfo() {
+        ownCard?.visibility = if (provider == PROVIDER_OWN) View.VISIBLE else View.GONE
         providerInfoView.text = when (provider) {
+            PROVIDER_OWN -> "Domain Sendiri (awet): alamat di domain milikmu, backend Cloudflare Worker + D1 milikmu. Perlu setup sekali (domain gratis EU.org + Cloudflare), sesudah itu alamat tersimpan di HP dan tidak dibatasi waktu provider publik."
+
             PROVIDER_PLUS -> "TempMail.plus (utama): terbukti hidup — email asli masuk hari itu juga. 9 domain (mailto.plus, any.pink, fexpost.com, ...). Alamat langsung bisa dipakai, tanpa daftar ke server."
             PROVIDER_ONESEC -> "1secmail: domain paling banyak (±15-25), TAPI sering tidak merespons (server menutup koneksi) sehingga inbox bisa kosong. Kalau inbox kosong, pindah ke TempMail.plus."
             else -> "mail.tm (cadangan): butuh daftar akun ke server. Saat dicek hanya 1 domain aktif (euploading.com)."
@@ -688,7 +771,11 @@ class MainActivity : Activity() {
                 // v1.5: tandai alamat 1secmail lama — servernya sering tidak
                 // merespons, jadi inbox-nya bisa kosong walau provider
                 // global sudah TempMail.plus.
-                val warn = if (a.optString("provider") == PROVIDER_ONESEC) " ⚠ 1secmail" else ""
+                val warn = when (a.optString("provider")) {
+                    PROVIDER_ONESEC -> " ⚠ 1secmail"
+                    PROVIDER_OWN -> " ★ awet"
+                    else -> ""
+                }
                 (if (i == currentIndex) "▶ " else "    ") + a.optString("address") + warn
             }.joinToString("\n")
         }
@@ -830,6 +917,24 @@ class MainActivity : Activity() {
 
     private fun fetchDomains() {
         when (provider) {
+            PROVIDER_OWN -> {
+                // Domain Sendiri: domainnya satu, yang diisi pengguna.
+                val saved = OwnDomainLogic.validateDomain(
+                    prefs.getString(KEY_OWN_DOMAIN, "") ?: ""
+                )
+                domains = if (saved != null) listOf(saved) else emptyList()
+                runOnUiThread {
+                    domainSpinner.adapter = ArrayAdapter(
+                        this, android.R.layout.simple_spinner_dropdown_item, domains
+                    )
+                    updateNamePreview()
+                    setStatus(
+                        if (saved != null) "Domain Sendiri: $saved — tekan TES KONEKSI untuk memastikan Worker siap."
+                        else "Domain Sendiri belum diatur — isi Worker URL + domain di kartu DOMAIN SENDIRI, lalu tekan TES KONEKSI."
+                    )
+                }
+                return
+            }
             PROVIDER_PLUS -> {
                 // TempMail.plus tidak punya endpoint daftar domain.
                 domains = PLUS_DOMAINS
@@ -968,6 +1073,10 @@ class MainActivity : Activity() {
     }
 
     private fun createAccount() {
+        if (provider == PROVIDER_OWN) {
+            createOwnAccount()
+            return
+        }
         val domain = domainSpinner.selectedItem as? String
         if (domain.isNullOrEmpty()) {
             toast("Domain belum dimuat — tunggu sebentar lalu coba lagi.")
@@ -1054,6 +1163,160 @@ class MainActivity : Activity() {
                 updateAccountsView()
                 setStatus("Alamat baru dibuat: $address")
                 toast("Alamat + sandi dibuat — salin keduanya dari kartu di atas.")
+            }
+            refreshInbox(silent = true)
+        }
+    }
+
+    // ---------- Domain Sendiri (v1.6, Cloudflare) ----------
+
+    /** Baca + validasi Worker URL & domain dari kartu pengaturan.
+     *  Mengembalikan pasangan (workerUrl, domain) atau null + pesan
+     *  error sudah ditampilkan. Pengaturan valid langsung disimpan. */
+    private fun ownSettingsFromInputs(): Pair<String, String>? {
+        val urlResult = OwnDomainLogic.validateWorkerUrl(
+            workerUrlInput?.text?.toString() ?: ""
+        )
+        if (urlResult.url == null) {
+            ownStatusView?.text = urlResult.error
+            toast("Worker URL belum benar — lihat kartu DOMAIN SENDIRI.")
+            return null
+        }
+        val domain = OwnDomainLogic.validateDomain(
+            ownDomainInput?.text?.toString() ?: ""
+        )
+        if (domain == null) {
+            ownStatusView?.text =
+                "Domain belum benar. Isi domain kamu saja, misal nama.eu.org atau nama.my.id (tanpa https:// dan tanpa @)."
+            toast("Domain belum benar — lihat kartu DOMAIN SENDIRI.")
+            return null
+        }
+        prefs.edit()
+            .putString(KEY_WORKER_URL, urlResult.url)
+            .putString(KEY_OWN_DOMAIN, domain)
+            .apply()
+        return urlResult.url to domain
+    }
+
+    /** TES KONEKSI: GET /open_api/settings (tanpa auth) lalu nilai
+     *  apakah Worker siap dipakai APK untuk domain pengguna. */
+    private fun testOwnConnection() {
+        val (workerUrl, domain) = ownSettingsFromInputs() ?: return
+        ownStatusView?.text = "Mengecek Worker $workerUrl …"
+        setStatus("TES KONEKSI Domain Sendiri…")
+        runBg {
+            val (code, text) = try {
+                httpFull("$workerUrl/open_api/settings", "GET")
+            } catch (_: Exception) {
+                -1 to ""
+            }
+            if (code != 200) {
+                val msg = OwnDomainLogic.friendlyError(code, text, "tes koneksi")
+                runOnUiThread {
+                    ownStatusView?.text = msg
+                    setStatus("TES KONEKSI gagal (HTTP $code).")
+                }
+                return@runBg
+            }
+            val obj = try {
+                JSONObject(text.trim())
+            } catch (_: Exception) {
+                runOnUiThread {
+                    ownStatusView?.text =
+                        "Worker merespons, tapi balasannya bukan JSON settings. Pastikan Worker URL adalah URL Worker temp email (cloudflare_temp_email), bukan URL frontend/Pages."
+                    setStatus("TES KONEKSI gagal — balasan bukan settings.")
+                }
+                return@runBg
+            }
+            val domainsArr = obj.optJSONArray("domains") ?: JSONArray()
+            val workerDomains = (0 until domainsArr.length())
+                .map { domainsArr.optString(it) }
+                .filter { it.isNotEmpty() }
+            val verdict = OwnDomainLogic.assessSettings(
+                domains = workerDomains,
+                needAuth = obj.optBoolean("needAuth", false),
+                enableUserCreateEmail = obj.optBoolean("enableUserCreateEmail", false),
+                turnstileSiteKey = obj.optString("cfTurnstileSiteKey", ""),
+                userDomain = domain
+            )
+            runOnUiThread {
+                ownStatusView?.text = verdict.message
+                setStatus(
+                    if (verdict.ok) "TES KONEKSI OK — Domain Sendiri siap, buat alamat seperti biasa."
+                    else "TES KONEKSI: Worker terhubung tapi belum siap — lihat kartu DOMAIN SENDIRI."
+                )
+                if (verdict.ok) fetchDomains()
+            }
+        }
+    }
+
+    /** Buat alamat awet: POST /api/new_address {name, domain}.
+     *  Respons {address, jwt, address_id}; address bisa berprefix
+     *  (variabel PREFIX Worker, misal tmp) — yang disimpan alamat
+     *  PERSIS dari server beserta JWT-nya. Worker URL ikut disimpan
+     *  per alamat supaya alamat lama tetap bisa dibuka walau
+     *  pengaturan global diganti. */
+    private fun createOwnAccount() {
+        val (workerUrl, domain) = ownSettingsFromInputs() ?: return
+        val typed = sanitizeName(nameInput.text.toString())
+        if (nameInput.text.toString().isNotEmpty() && typed.isEmpty()) {
+            toast("Nama tidak valid — pakai huruf/angka/titik/underscore/dash saja.")
+            return
+        }
+        val login = typed.ifEmpty { randomName() }
+        val password = randomPassword()
+        setStatus("Membuat alamat $login@$domain di Worker kamu…")
+        runBg {
+            val (code, text) = try {
+                httpFull(
+                    "$workerUrl/api/new_address", "POST",
+                    body = JSONObject().apply {
+                        put("name", login)
+                        put("domain", domain)
+                    }
+                )
+            } catch (_: Exception) {
+                -1 to ""
+            }
+            if (code !in 200..299) {
+                val msg = OwnDomainLogic.friendlyError(code, text, "membuat alamat")
+                setStatus(msg)
+                runOnUiThread {
+                    ownStatusView?.text = msg
+                    toast("Gagal buat alamat Domain Sendiri (HTTP $code).")
+                }
+                return@runBg
+            }
+            val obj = try {
+                JSONObject(text.trim())
+            } catch (_: Exception) {
+                setStatus("Server membalas bukan JSON saat membuat alamat. Tekan TES KONEKSI untuk memeriksa Worker.")
+                return@runBg
+            }
+            val address = obj.optString("address")
+            val jwt = obj.optString("jwt")
+            val parts = OwnDomainLogic.splitAddress(address)
+            if (address.isEmpty() || jwt.isEmpty() || parts == null) {
+                setStatus("Server tidak mengembalikan alamat/token yang valid. Tekan TES KONEKSI untuk memeriksa Worker.")
+                return@runBg
+            }
+            val acc = JSONObject().apply {
+                put("address", address)
+                put("password", password)
+                put("provider", PROVIDER_OWN)
+                put("login", parts.first)
+                put("domain", parts.second)
+                put("token", jwt)
+                put("worker_url", workerUrl)
+            }
+            accounts.add(acc)
+            currentIndex = accounts.size - 1
+            saveAccounts()
+            runOnUiThread {
+                updateAddressView()
+                updateAccountsView()
+                setStatus("Alamat awet dibuat: $address — tersimpan di HP, bisa dibuka lagi kapan saja.")
+                toast("Alamat Domain Sendiri dibuat — salin dari kartu di atas.")
             }
             refreshInbox(silent = true)
         }
@@ -1343,6 +1606,45 @@ class MainActivity : Activity() {
                             ))
                         }
                     }
+                    PROVIDER_OWN -> {
+                        // v1.6 — GET /api/parsed_mails?limit=20&offset=0
+                        // dengan Bearer JWT alamat (tersimpan per alamat).
+                        val workerUrl = acc.optString("worker_url")
+                            .ifEmpty { prefs.getString(KEY_WORKER_URL, "") ?: "" }
+                        if (workerUrl.isEmpty() || acc.optString("token").isEmpty()) {
+                            fetchError = "pengaturan Domain Sendiri belum lengkap"
+                            if (!silent) setStatus("Gagal muat inbox ($fetchError). Isi Worker URL di kartu DOMAIN SENDIRI lalu TES KONEKSI.")
+                            updateLastCheckUi(-1, fetchError)
+                            return@runBg
+                        }
+                        val (code, text) = httpFull(
+                            "$workerUrl/api/parsed_mails?limit=20&offset=0", "GET",
+                            token = acc.optString("token")
+                        )
+                        httpCode = code
+                        if (code != 200) {
+                            fetchError = OwnDomainLogic.friendlyError(code, text, "memuat inbox")
+                            if (!silent) setStatus("Gagal muat inbox Domain Sendiri (HTTP $code). $fetchError")
+                            updateLastCheckUi(httpCode, fetchError)
+                            runOnUiThread {
+                                diagView?.text = "Dicek: Domain Sendiri • $address • GAGAL (HTTP $code)"
+                            }
+                            return@runBg
+                        }
+                        val results = JSONObject(text.trim())
+                            .optJSONArray("results") ?: JSONArray()
+                        for (i in 0 until results.length()) {
+                            val m = results.getJSONObject(i)
+                            val id = m.optString("id")
+                            list.add(normMessage(
+                                id,
+                                m.optString("sender").ifEmpty { m.optString("source", "?") },
+                                m.optString("subject", "(tanpa subjek)"),
+                                m.optString("created_at", ""),
+                                readIds.contains(id)
+                            ))
+                        }
+                    }
                     else -> { // mail.tm
                         var (code, text) = httpMailtm(
                             "GET", "/messages", token = acc.optString("token")
@@ -1423,7 +1725,11 @@ class MainActivity : Activity() {
                 // folder Terkirim Gmail, pastikan alamat persis, coba
                 // domain lain seperti mailto.plus).
                 if (messages.isEmpty()) {
-                    diagView?.text = "Dicek: ${providerLabel(prov)} • $address • 0 email (HTTP $httpCode) — server merespons, tapi belum ada email untuk alamat ini. Kirim ulang dari Gmail, cek folder Terkirim di Gmail (ada pesan gagal terkirim?), pastikan alamatnya persis sama seperti di kartu atas. Kalau tetap kosong, coba buat alamat baru di domain mailto.plus."
+                    diagView?.text = if (prov == PROVIDER_OWN) {
+                        "Dicek: Domain Sendiri • $address • 0 email (HTTP $httpCode) — Worker merespons, tapi belum ada email untuk alamat ini. Tes kirim dari Gmail ke alamat ini; kalau tidak masuk, cek Email Routing catch-all di Cloudflare sudah mengarah ke Worker dan record MX domain sudah aktif."
+                    } else {
+                        "Dicek: ${providerLabel(prov)} • $address • 0 email (HTTP $httpCode) — server merespons, tapi belum ada email untuk alamat ini. Kirim ulang dari Gmail, cek folder Terkirim di Gmail (ada pesan gagal terkirim?), pastikan alamatnya persis sama seperti di kartu atas. Kalau tetap kosong, coba buat alamat baru di domain mailto.plus."
+                    }
                     if (prov == PROVIDER_ONESEC) {
                         setStatus("Inbox kosong — alamat ini masih di 1secmail (servernya sering tidak merespons). Buat alamat BARU di TempMail.plus.")
                     }
@@ -1526,6 +1832,28 @@ class MainActivity : Activity() {
                             else Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
                         }
                     }
+                    PROVIDER_OWN -> {
+                        // v1.6 — GET /api/parsed_mail/{id} Bearer JWT.
+                        val workerUrl = acc.optString("worker_url")
+                            .ifEmpty { prefs.getString(KEY_WORKER_URL, "") ?: "" }
+                        val (code, resp) = httpFull(
+                            "$workerUrl/api/parsed_mail/$id", "GET",
+                            token = acc.optString("token")
+                        )
+                        if (code != 200) {
+                            setStatus("Gagal buka email (HTTP $code). " +
+                                OwnDomainLogic.friendlyError(code, resp, "membuka email"))
+                            return@runBg
+                        }
+                        val obj = JSONObject(resp.trim())
+                        from = obj.optString("sender").ifEmpty { obj.optString("source", from) }
+                        subject = obj.optString("subject", subject)
+                        bodyText = obj.optString("text").ifEmpty {
+                            val html = obj.optString("html")
+                            if (html.isEmpty()) "(isi kosong)"
+                            else Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
+                        }
+                    }
                     else -> { // mail.tm
                         val (code, resp) = httpMailtm(
                             "GET", "/messages/$id", token = acc.optString("token")
@@ -1618,6 +1946,16 @@ class MainActivity : Activity() {
                 if (acc.optString("provider") == PROVIDER_MAILTM) {
                     val token = acc.optString("token")
                     runBg { httpMailtm("DELETE", "/accounts/me", token = token) }
+                }
+                if (acc.optString("provider") == PROVIDER_OWN) {
+                    // v1.6 — DELETE /api/delete_address Bearer JWT:
+                    // alamat + emailnya dihapus dari D1 pengguna.
+                    val workerUrl = acc.optString("worker_url")
+                        .ifEmpty { prefs.getString(KEY_WORKER_URL, "") ?: "" }
+                    val token = acc.optString("token")
+                    if (workerUrl.isNotEmpty() && token.isNotEmpty()) {
+                        runBg { httpFull("$workerUrl/api/delete_address", "DELETE", token = token) }
+                    }
                 }
                 // 1secmail & TempMail.plus: tidak ada API hapus — hapus lokal saja.
                 accounts.removeAt(currentIndex)
